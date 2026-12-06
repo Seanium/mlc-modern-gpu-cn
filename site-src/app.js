@@ -158,9 +158,88 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('keydown', e => { if (e.key === 'Escape') lightbox.hidden = true; });
   }
 
-  // Scroll-spy for right TOC
+  // Scroll-spy for right TOC + Mobile Floating Bottom-Sheet TOC (<= 1180px)
   const tocLinks = Array.from(document.querySelectorAll('.toc-list a'));
+  let mobileTocLinks = [];
+  let setMobileTocOpen = null;
+
   if (tocLinks.length) {
+    // Build mobile floating TOC trigger + bottom sheet
+    const fab = document.createElement('button');
+    fab.type = 'button';
+    fab.className = 'mobile-toc-fab';
+    fab.setAttribute('aria-label', '打开本页目录');
+    fab.setAttribute('aria-expanded', 'false');
+    fab.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h8.5M2.5 12h6.5"/></svg><span>目录</span>';
+
+    const tocBackdrop = document.createElement('div');
+    tocBackdrop.className = 'mobile-toc-backdrop';
+    tocBackdrop.hidden = true;
+
+    const sheet = document.createElement('aside');
+    sheet.className = 'mobile-toc-sheet';
+    sheet.setAttribute('aria-label', '本页目录');
+    sheet.setAttribute('aria-hidden', 'true');
+
+    const desktopList = document.querySelector('.toc-list');
+    const clonedList = desktopList ? desktopList.cloneNode(true) : document.createElement('ul');
+    clonedList.className = 'mobile-toc-list';
+
+    sheet.innerHTML = `
+      <div class="mobile-toc-handle" aria-hidden="true"></div>
+      <div class="mobile-toc-header">
+        <div class="mobile-toc-title">本页目录 <span class="mobile-toc-count">${tocLinks.length} 节</span></div>
+        <div class="mobile-toc-actions">
+          <button type="button" class="mobile-toc-action-btn" data-toc-top>回到顶部 ↑</button>
+          <button type="button" class="mobile-toc-action-btn" data-toc-close aria-label="关闭目录">✕</button>
+        </div>
+      </div>
+      <div class="mobile-toc-body"></div>
+    `;
+    const sheetBody = sheet.querySelector('.mobile-toc-body');
+    sheetBody.appendChild(clonedList);
+    mobileTocLinks = Array.from(clonedList.querySelectorAll('a'));
+
+    document.body.appendChild(fab);
+    document.body.appendChild(tocBackdrop);
+    document.body.appendChild(sheet);
+
+    setMobileTocOpen = (open) => {
+      if (open && sidebar && sidebar.classList.contains('open')) setDrawer(false);
+      sheet.classList.toggle('open', open);
+      sheet.setAttribute('aria-hidden', open ? 'false' : 'true');
+      tocBackdrop.hidden = !open;
+      fab.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        const activeLink = clonedList.querySelector('a.active');
+        if (activeLink) {
+          requestAnimationFrame(() => {
+            activeLink.scrollIntoView({ block: 'center', behavior: 'instant' });
+          });
+        }
+      }
+    };
+
+    fab.addEventListener('click', () => setMobileTocOpen(!sheet.classList.contains('open')));
+    tocBackdrop.addEventListener('click', () => setMobileTocOpen(false));
+    sheet.querySelector('[data-toc-close]').addEventListener('click', () => setMobileTocOpen(false));
+    sheet.querySelector('[data-toc-top]').addEventListener('click', () => {
+      setMobileTocOpen(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    clonedList.addEventListener('click', (e) => {
+      const a = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+      if (a) setMobileTocOpen(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && sheet.classList.contains('open')) setMobileTocOpen(false);
+    });
+    if (menuBtn) {
+      menuBtn.addEventListener('click', () => {
+        if (sheet.classList.contains('open')) setMobileTocOpen(false);
+      });
+    }
+
     const headings = tocLinks
       .map(a => document.getElementById(a.getAttribute('href').slice(1)))
       .filter(Boolean);
@@ -169,7 +248,9 @@ document.addEventListener('DOMContentLoaded', () => {
       for (const h of headings) {
         if (h.getBoundingClientRect().top <= 110) current = h;
       }
-      tocLinks.forEach(a => a.classList.toggle('active', current && a.getAttribute('href') === `#${current.id}`));
+      const activeHref = current ? `#${current.id}` : '';
+      tocLinks.forEach(a => a.classList.toggle('active', activeHref && a.getAttribute('href') === activeHref));
+      mobileTocLinks.forEach(a => a.classList.toggle('active', activeHref && a.getAttribute('href') === activeHref));
     };
     window.addEventListener('scroll', spy, { passive: true });
     spy();
