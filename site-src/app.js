@@ -1,3 +1,37 @@
+// Shared toast & clipboard helpers
+const __sbToastState = { timer: null };
+function sbShowToast(msg) {
+  let el = document.getElementById('latexCopyToast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'latexCopyToast';
+    el.className = 'copy-toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(__sbToastState.timer);
+  __sbToastState.timer = setTimeout(() => el.classList.remove('show'), 1800);
+}
+
+async function sbCopyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  ta.remove();
+  return ok;
+}
+
 // Theme management
 (function initTheme() {
   const saved = localStorage.getItem('sb-theme');
@@ -129,20 +163,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // ===== MathJax 3 Copy-TeX (drag selection + double-click copy) =====
 (function initMathJaxCopyTex() {
-  let toastTimer = null;
-  function showToast(msg) {
-    let el = document.getElementById('latexCopyToast');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'latexCopyToast';
-      el.className = 'copy-toast';
-      document.body.appendChild(el);
-    }
-    el.textContent = msg;
-    el.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
-  }
+  const showToast = sbShowToast;
 
   function formatTex(tex, isDisplay) {
     const clean = (tex || '').trim();
@@ -422,5 +443,215 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(applyRestore, 60);
       }).catch(() => {});
     }
+  });
+})();
+
+
+// ===== Precision Hash Anchor Scroll & Section Heading Copy-Link =====
+(function initPrecisionAnchorAndHeadingCopy() {
+  const HEADER_OFFSET = 76;
+
+  function resolveHashTarget(rawHash) {
+    if (!rawHash || rawHash === '#') return null;
+    const raw = rawHash.charAt(0) === '#' ? rawHash.slice(1) : rawHash;
+    let decoded = raw;
+    try { decoded = decodeURIComponent(raw); } catch {}
+    return document.getElementById(decoded) || document.getElementById(raw);
+  }
+
+  function openAncestorDetails(el) {
+    let p = el && el.parentElement;
+    while (p) {
+      if (p.tagName === 'DETAILS') p.open = true;
+      p = p.parentElement;
+    }
+  }
+
+  function promoteImagesAbove(target) {
+    const imgs = document.querySelectorAll('img[loading="lazy"]');
+    for (let i = 0; i < imgs.length; i++) {
+      const img = imgs[i];
+      try {
+        if (img.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) {
+          img.loading = 'eager';
+        }
+      } catch {}
+    }
+  }
+
+  function scrollToElementExact(target, behavior) {
+    if (!target) return;
+    openAncestorDetails(target);
+    const rect = target.getBoundingClientRect();
+    const top = Math.max(0, Math.round(rect.top + window.scrollY - HEADER_OFFSET));
+    window.scrollTo({ top, behavior: behavior || 'instant' });
+  }
+
+  function flashHeading(target) {
+    if (!target) return;
+    target.classList.remove('heading-target-flash');
+    void target.offsetWidth;
+    target.classList.add('heading-target-flash');
+  }
+
+  let activeCleanup = null;
+
+  function lockAnchorPosition(target, opts) {
+    if (!target) return;
+    if (activeCleanup) { activeCleanup(); activeCleanup = null; }
+
+    const flash = !opts || opts.flash !== false;
+    openAncestorDetails(target);
+    promoteImagesAbove(target);
+    scrollToElementExact(target, 'instant');
+    if (flash) flashHeading(target);
+
+    let stopped = false;
+    let settleTimer = null;
+    let ro = null;
+    const timers = [];
+
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(settleTimer);
+      timers.forEach(clearTimeout);
+      if (ro) { try { ro.disconnect(); } catch {} ro = null; }
+      ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach((ev) => {
+        window.removeEventListener(ev, onUserInteract);
+      });
+      if (activeCleanup === stop) activeCleanup = null;
+    };
+
+    const onUserInteract = (e) => {
+      if (e && e.type === 'keydown') {
+        const k = e.key;
+        if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(k)) return;
+      }
+      stop();
+    };
+
+    ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach((ev) => {
+      window.addEventListener(ev, onUserInteract, { passive: true });
+    });
+
+    const realign = () => {
+      if (stopped) return;
+      const rect = target.getBoundingClientRect();
+      if (Math.abs(rect.top - HEADER_OFFSET) > 3) {
+        scrollToElementExact(target, 'instant');
+      }
+    };
+
+    requestAnimationFrame(realign);
+    [60, 180, 400, 800, 1400].forEach((ms) => {
+      timers.push(setTimeout(realign, ms));
+    });
+
+    const hookMathJax = () => {
+      if (window.MathJax && window.MathJax.startup && window.MathJax.startup.promise) {
+        window.MathJax.startup.promise.then(() => {
+          if (!stopped) {
+            requestAnimationFrame(realign);
+            timers.push(setTimeout(realign, 80));
+          }
+        }).catch(() => {});
+      }
+    };
+    hookMathJax();
+
+    const onWinLoad = () => {
+      if (!stopped) {
+        hookMathJax();
+        realign();
+        timers.push(setTimeout(realign, 120));
+      }
+    };
+    if (document.readyState !== 'complete') {
+      window.addEventListener('load', onWinLoad, { once: true });
+    }
+
+    // Watch any async height expansion (widgets, MathJax, decoding images) above the target
+    if (typeof ResizeObserver !== 'undefined') {
+      const scope = document.querySelector('.article-wrap') || document.body;
+      ro = new ResizeObserver(() => {
+        if (!stopped) requestAnimationFrame(realign);
+      });
+      ro.observe(scope);
+    }
+
+    // Stop auto-tracking after layout has settled (or immediately on user scroll/click)
+    settleTimer = setTimeout(stop, 6000);
+    activeCleanup = stop;
+  }
+
+  function getHeadingTitleText(h) {
+    const clone = h.cloneNode(true);
+    clone.querySelectorAll('.heading-anchor').forEach((n) => n.remove());
+    return (clone.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function injectHeadingCopyAnchors() {
+    const headings = document.querySelectorAll('.prose h2[id], .prose h3[id], .prose h4[id]');
+    headings.forEach((h) => {
+      if (h.querySelector('.heading-anchor')) return;
+      const id = h.id;
+      if (!id) return;
+
+      const a = document.createElement('a');
+      a.className = 'heading-anchor';
+      a.href = `#${id}`;
+      a.setAttribute('aria-label', '复制本小节链接');
+      a.setAttribute('title', '复制本小节链接');
+      a.textContent = '#';
+
+      a.addEventListener('click', async (e) => {
+        e.preventDefault();
+        const url = `${location.origin}${location.pathname}#${id}`;
+        try { history.replaceState(null, '', `#${id}`); } catch {}
+        lockAnchorPosition(h, { flash: true });
+        await sbCopyText(url);
+        a.textContent = '✓';
+        a.classList.add('copied');
+        const label = getHeadingTitleText(h);
+        const preview = label.length > 28 ? label.slice(0, 28) + '…' : label;
+        sbShowToast(`已复制小节链接：${preview}`);
+        setTimeout(() => {
+          a.textContent = '#';
+          a.classList.remove('copied');
+        }, 1500);
+      });
+
+      h.appendChild(a);
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    injectHeadingCopyAnchors();
+
+    // Handle initial page load with #hash
+    if (location.hash) {
+      if ('scrollRestoration' in history) { try { history.scrollRestoration = 'manual'; } catch {} }
+      const target = resolveHashTarget(location.hash);
+      if (target) lockAnchorPosition(target, { flash: true });
+    }
+
+    // Intercept same-page anchor clicks (TOC, in-text links like #appendix-b-..., footnotes)
+    document.addEventListener('click', (e) => {
+      const a = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+      if (!a || a.classList.contains('heading-anchor')) return;
+      const href = a.getAttribute('href');
+      if (!href || href === '#') return;
+      const target = resolveHashTarget(href);
+      if (!target) return;
+      e.preventDefault();
+      try { history.pushState(null, '', href); } catch { location.hash = href; }
+      lockAnchorPosition(target, { flash: true });
+    });
+  });
+
+  window.addEventListener('hashchange', () => {
+    const target = resolveHashTarget(location.hash);
+    if (target) lockAnchorPosition(target, { flash: true });
   });
 })();
