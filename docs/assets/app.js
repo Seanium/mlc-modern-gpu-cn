@@ -338,6 +338,83 @@ document.addEventListener('DOMContentLoaded', () => {
 })();
 
 
+// ===== Local Disclosure State Memory (<details> & inline footnotes per page) =====
+(function initDisclosureStateMemory() {
+  function normPath(p) {
+    return (p || '/').replace(/index\.html$/, '').replace(/\/+$/, '/') || '/';
+  }
+  const STORE_KEY = 'ui-open:' + normPath(location.pathname);
+
+  function loadMap() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {}
+    return {};
+  }
+
+  function saveMap(map) {
+    try {
+      const keys = Object.keys(map);
+      if (keys.length === 0) localStorage.removeItem(STORE_KEY);
+      else localStorage.setItem(STORE_KEY, JSON.stringify(map));
+    } catch {}
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const state = loadMap();
+    let restoring = true;
+
+    // 1) Restore & persist every <details> block (e.g. .problem-details)
+    const detailsList = Array.from(document.querySelectorAll('details'));
+    detailsList.forEach((el, idx) => {
+      const key = el.id ? `id:${el.id}` : `d:${idx}`;
+      const defaultOpen = el.hasAttribute('open');
+      if (Object.prototype.hasOwnProperty.call(state, key)) {
+        el.open = Boolean(state[key]);
+      }
+      el.addEventListener('toggle', () => {
+        if (restoring) return;
+        const cur = loadMap();
+        if (el.open === defaultOpen) delete cur[key];
+        else cur[key] = el.open ? 1 : 0;
+        saveMap(cur);
+      });
+    });
+
+    // 2) Restore & persist inline footnote boxes (.fn-inline)
+    const fnBoxes = Array.from(document.querySelectorAll('.fn-inline[id]'));
+    fnBoxes.forEach((box) => {
+      const key = `fn:${box.id}`;
+      if (Object.prototype.hasOwnProperty.call(state, key)) {
+        box.hidden = !Boolean(state[key]);
+      }
+    });
+    document.querySelectorAll('.fn-ref').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-fn');
+        const box = document.getElementById(`fn-inline-${id}`);
+        if (!box) return;
+        // Persist state right after the primary toggle listener runs
+        queueMicrotask(() => {
+          const key = `fn:${box.id}`;
+          const cur = loadMap();
+          if (box.hidden) delete cur[key];
+          else cur[key] = 1;
+          saveMap(cur);
+        });
+      });
+    });
+
+    // Release restoring guard after browser's queued synchronous/microtask toggle events
+    setTimeout(() => { restoring = false; }, 0);
+  });
+})();
+
+
 // ===== Local Reading Progress Memory (per-page & version-switch restore) =====
 (function initReadingPositionMemory() {
   function normPath(p) {
