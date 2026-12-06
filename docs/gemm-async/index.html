@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 13 章：GEMM 实战 II——TMA 异步加载与多阶段环形流水线 · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="mbarrier 双缓冲/多缓冲、延迟隐藏数学与 TMA-UMMA 全异步解耦" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gemm-async/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link active" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 13 · 完整译文版</div>
+        <h1 class="chapter-title">第 13 章：GEMM 实战 II——TMA 异步加载与多阶段环形流水线</h1>
+        <p class="chapter-subtitle">mbarrier 双缓冲/多缓冲、延迟隐藏数学与 TMA-UMMA 全异步解耦</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gemm-async/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>本章概览</strong></p>
+<ul>
+<li><strong>第 4 步</strong>使用 TMA 在全局内存（GMEM）与共享内存（SMEM）之间搬运分块（tile）。加载完成状态通过 mbarrier 追踪，而存储则使用异步提交与等待组（async commit and wait groups）。</li>
+<li><strong>第 5 步</strong>将 A 和 B 缓冲区改造为双缓冲 SMEM 环形队列，并引入预取（prefetching）、阶段复用（stage reuse）与相位管理（phase management），建立起重叠 TMA 加载与 MMA 计算所需的缓冲结构。</li>
+<li><strong>第 6 步</strong>加入分块调度器（tile scheduler），将内核转化为持久化内核（persistent kernel），使固定数量的 CTA 能够连续处理多个输出分块，同时提升 L2 缓存局部性。</li>
+</ul>
+</div>
+<p>上一章的内核以固定顺序处理每一个 K 分块：线程先将 A 和 B 拷贝到共享内存并等待所有写入完成，然后发射 MMA 并等待计算结束，之后才加载下一个分块。这种顺序易于理解且结果正确，但数据搬运与 Tensor Core 计算无法重叠。</p>
+<p>本章延续前面构建的三个内核。第 4 步将线程驱动的 A、B 拷贝替换为 TMA；第 5 步提供两个共享内存阶段用于预取及后续重叠；第 6 步引入分块调度器，使驻留的 CTA 可以连续处理多个输出分块。到本章结束时，内核将具备异步分块搬运、可复用 SMEM 阶段以及持久化调度能力。下一章会把这些阶段分配给不同的 warp 角色，使其能够并发执行。</p>
+<h2 id="第-4-步tma-异步加载">第 4 步：TMA 异步加载</h2>
+<p>第 1 步到第 3 步使用线程驱动的张量拷贝来搬运 A 和 B 分块：CTA 内的线程自行计算地址并执行对应的加载与存储指令。第 4 步切换到 TMA：只需由单个线程发射操作，其余的地址生成与分块传输工作均交由 TMA 引擎完成。从这里开始，示例均使用完整的 <code>M=N=K=4096</code> 问题规模。</p>
+<blockquote>
+<p><strong>第 4 步执行结构</strong></p>
+<ul>
+<li><strong>作用域</strong>：不变，单个 warpgroup。</li>
+<li><strong>布局</strong>：不变，沿用相同的 SMEM / TMEM / 寄存器分块布局。</li>
+<li><strong>派发</strong>：GMEM → SMEM 加载从同步的线程驱动张量拷贝迁移至 TMA 引擎。</li>
+</ul>
+</blockquote>
+<h3 id="发射-tma-加载">发射 TMA 加载</h3>
+<p>首先对比第 3 步与第 4 步的代码。</p>
+<p><strong>修改前（第 3 步）</strong>：全部 128 个线程参与拷贝，随后通过 <code>cta_sync</code> 使共享内存写入对整个 CTA 可见：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> copy_col <span class="hljs-keyword">in</span> T.serial(BLK_K):
+    Asmem[warp_id * <span class="hljs-number">32</span> + lane_id, copy_col] = A[m_st + warp_id * <span class="hljs-number">32</span> + lane_id, i * BLK_K + copy_col]
+    Bsmem[warp_id * <span class="hljs-number">32</span> + lane_id, copy_col] = B[n_st + warp_id * <span class="hljs-number">32</span> + lane_id, i * BLK_K + copy_col]
+T.ptx.fence.proxy.async_.shared__cta()
+T.cuda.cta_sync()
+</code></pre>
+<p><strong>修改后（第 4 步）</strong>：单个线程发射 TMA 加载，并由 mbarrier 追踪硬件传输何时完成：</p>
+<pre><code class="hljs language-python">tid = warp_id * <span class="hljs-number">32</span> + lane_id
+<span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+    Tx.apply(
+        T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes&quot;</span>],
+        Asmem[:, :], A[:, :], box=(BLK_M, BLK_K),
+        coords=(m_st, i * BLK_K), swizzle=<span class="hljs-number">3</span>, mbar=tma_bar.ptr_to([<span class="hljs-number">0</span>]))
+    Tx.apply(
+        T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes&quot;</span>],
+        Bsmem[:, :], B[:, :], box=(BLK_N, BLK_K),
+        coords=(n_st, i * BLK_K), swizzle=<span class="hljs-number">3</span>, mbar=tma_bar.ptr_to([<span class="hljs-number">0</span>]))
+    T.ptx.mbarrier.arrive.expect_tx.shared__cta.b64(tma_bar.ptr_to([<span class="hljs-number">0</span>]), byte_count)
+T.cuda.mbarrier_wait(tma_bar.ptr_to([<span class="hljs-number">0</span>]), phase)
+</code></pre>
+<p><code>tid</code> 将 warp ID 与 lane ID 组合为 warpgroup 内的线程 ID，因此 <code>tid == 0</code> 精确选中唯一的一个线程。如果四个 warp 直接各自调用 <code>elect_sync()</code>，每个 warp 都会选出一个活跃 lane，从而导致四个线程重复发射 TMA 加载。当然也可以先用 <code>warp_id == 0</code> 保护再调用 <code>elect_sync()</code>；在这里直接使用 <code>tid == 0</code> 更加直观。</p>
+<p>第 4 步在每次 TMA 加载之后仍然立即等待，因此加载与计算尚未重叠。这一步的变化在于将地址生成与分块搬运从 CTA 线程卸载到 TMA 引擎，减少了线程需要执行的拷贝指令数量。第 5 步将增加第二个 SMEM 阶段用于预取，而完整的角色级重叠将在第 7 步实现。</p>
+<h3 id="tma-加载与存储同步">TMA 加载与存储同步</h3>
+<p>发射 TMA 加载后，传输操作在 TMA 引擎上异步进行。<code>cta_sync()</code> 只能同步 CTA 内的线程，无法判断这项异步传输是否已经完成。因此，在 MMA 读取 SMEM 分块之前，必须通过 mbarrier 等待 TMA 加载结束。</p>
+<p>下图以自上而下的时间线展示了这一交接过程。四条生命线分别代表发射线程（issuing thread）、TMA 引擎、mbarrier 以及消费数据的 MMA。图示采用了一个简化示例：A 和 B 分块各占 2048 字节，总传输量为 4096 字节。</p>
+<figure class="book-figure"><img src="../assets/images/tma_sync_flow.svg" alt="TMA 异步加载：同步流程" loading="lazy" /><figcaption>TMA 异步加载：同步流程</figcaption></figure>
+<p>图中的第 1 步和第 2 步发生在发射线程上。它先为 A 和 B 各启动一次 TMA 加载，随后执行 <code>arrive.expect_tx(4096)</code>。该操作向 mbarrier 报告一次线程到达，并登记尚待完成的 4096 字节异步传输量。此时待到达线程计数（pending arrival count）已归零，但待完成字节计数（pending byte count）仍为 4096，因此屏障尚未完成。</p>
+<p>第 3 步由 TMA 引擎执行。随着 A 和 B 数据抵达 SMEM，硬件通过 <code>complete_tx</code> 扣减待完成字节计数。当两次传输均完成后，字节计数归零。随后在第 4 步，消费者的 <code>try_wait(phase)</code> 得以通过，第 5 步的 MMA 即可开始读取完整的 A 和 B 分块。</p>
+<p>本节内核采用相同的协议，只是分块尺寸更大：A 和 B 各包含 <code>128×64</code> 个 fp16 元素，各占 16384 字节，因此 <code>arrive.expect_tx</code> 总共登记 32768 字节。</p>
+<p>TMA 存储采用不同的完成机制。线程将结果写入 <code>Dsmem</code> 之后，<code>fence.proxy_async</code> 使每个线程的写入对异步代理（async proxy）可见。随后的第一个 <code>warpgroup_sync(10)</code> 确保 warpgroup 内全部 128 个线程均已完成写入和内存栅栏，然后才由 <code>tid == 0</code> 发射 TMA 存储；此后 TMA 引擎便可以异步读取完整的缓冲区。</p>
+<p><code>warpgroup_sync(10)</code> 会被降级（lower）为 <code>bar.sync 10, 128</code>。其中，<code>10</code> 选择 CTA 的 16 个命名屏障（named-barrier）槽位之一（编号范围为 0 到 15），<code>128</code> 是该内建函数传入的参与线程数。编号 10 本身并没有任何 TMA 专属含义，这个单 warpgroup 内核选用它，仅仅是因为没有其他活跃的命名屏障占用该槽位。命名屏障独立于上文用于追踪 TMA 加载的共享内存 mbarrier，并且每次同步完成后会自动重置，因此可以重复使用同一编号。</p>
+<p>接着，<code>tid == 0</code> 线程发起从 <code>Dsmem</code> 到 GMEM 的异步拷贝，并调用 <code>T.ptx.cp.async_.bulk.commit_group()</code>，将其此前已发射但尚未提交的 TMA 存储归入一个批量异步组（bulk async group）。<code>T.ptx.cp.async_.bulk.wait_group.read(0)</code> 中的 <code>0</code> 表示不允许任何先前提交的异步组仍在读取其源缓冲区。<code>.read</code> 修饰符等待的是 TMA 引擎完成对 <code>Dsmem</code> 的读取——从而保证源缓冲区可以被安全复用——而并不等待所有 GMEM 写入全部对外可见。第二个 <code>warpgroup_sync(10)</code> 复用编号 10，拦住其余线程直到 <code>tid == 0</code> 线程等待存储读取完成。在此之前，<code>Dsmem</code> 不能被覆盖或复用。</p>
+<h3 id="完整内核">完整内核</h3>
+<p>完整内核将 TMA 加载和存储整合进第 3 步的框架中，保持其余结构不变。导入语句与此前相同：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> tvm_tirx
+<span class="hljs-keyword">from</span> tvm_tirx.script <span class="hljs-keyword">import</span> tirx <span class="hljs-keyword">as</span> T
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.script <span class="hljs-keyword">import</span> tile <span class="hljs-keyword">as</span> Tx
+<span class="hljs-keyword">from</span> tvm_tirx.tirx.layout <span class="hljs-keyword">import</span> TileLayout, S
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.axis <span class="hljs-keyword">import</span> TLane, TCol, tid_in_wg
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.lang <span class="hljs-keyword">import</span> SMEMPool
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.layout <span class="hljs-keyword">import</span> mma_shared_layout, SwizzleMode
+</code></pre>
+<p>内核被封装在 <code>hgemm_v4(M, N, K)</code> 中，这是我们全书沿用的模式：外层包装函数将与形状相关的常量及布局紧邻内核定义存放。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">hgemm_v4</span>(<span class="hljs-params">M, N, K</span>):
+    a_type = <span class="hljs-string">&quot;float16&quot;</span>
+    b_type = <span class="hljs-string">&quot;float16&quot;</span>
+    d_type = <span class="hljs-string">&quot;float16&quot;</span>
+    acc_type = <span class="hljs-string">&quot;float32&quot;</span>
+
+    BLK_M, BLK_N, BLK_K = <span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">64</span>
+    K_TILES = K // BLK_K
+    F16_SIZE = <span class="hljs-number">2</span>
+
+    A_layout = mma_shared_layout(a_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, BLK_K))
+    B_layout = mma_shared_layout(b_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_N, BLK_K))
+    D_layout = mma_shared_layout(d_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, BLK_N))
+
+<span class="hljs-meta">    @T.function</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">kernel</span>(<span class="hljs-params">
+        A: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, K</span>), a_type</span>),
+        B: T.Tensor(<span class="hljs-params">(<span class="hljs-params">N, K</span>), b_type</span>),
+        D: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, N</span>), d_type</span>),
+    </span>):
+        T.device_entry(launch=T.cuda.LaunchConfig(grid=[M // BLK_M, N // BLK_N], block=<span class="hljs-number">128</span>))
+        bx, by = (T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>), T.cuda.block_idx(<span class="hljs-string">&quot;y&quot;</span>))
+        wg_id = T.cuda.warpgroup_id()
+        warp_id = T.cuda.warp_in_warpgroup()
+        lane_id = T.cuda.lane_id()
+
+        <span class="hljs-comment"># --- SMEM allocation (now includes Dsmem for TMA store) ---</span>
+        pool = SMEMPool()
+        tmem_addr = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint32&quot;</span>)
+        tma_bar = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>, align=<span class="hljs-number">8</span>)
+        mma_bar = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>, align=<span class="hljs-number">8</span>)
+        pool.move_base_to(<span class="hljs-number">1024</span>)
+        Asmem = pool.alloc((BLK_M, BLK_K), a_type, layout=A_layout, align=<span class="hljs-number">1024</span>)
+        Bsmem = pool.alloc((BLK_N, BLK_K), b_type, layout=B_layout, align=<span class="hljs-number">1024</span>)
+        Dsmem = pool.alloc((BLK_M, BLK_N), d_type, layout=D_layout, align=<span class="hljs-number">1024</span>)
+        pool.commit()
+
+        <span class="hljs-comment"># --- Barrier + TMEM init ---</span>
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span> <span class="hljs-keyword">and</span> lane_id == <span class="hljs-number">0</span>:
+            T.ptx.mbarrier.init.shared.b64(mma_bar.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">1</span>)
+            T.ptx.mbarrier.init.shared.b64(tma_bar.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">1</span>)
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            T.ptx.tcgen05.alloc.cta_group__1.sync.aligned.shared__cta.b32(
+                tmem_addr.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">512</span>)
+
+        T.ptx.fence.proxy.async_.shared__cta()
+        T.ptx.fence.mbarrier_init.release.cluster()
+        T.cuda.cta_sync()
+
+        tmem = T.cuda.decl_tmem(tmem_addr[<span class="hljs-number">0</span>], ty_args=[T.Tensor((<span class="hljs-number">128</span>, <span class="hljs-number">512</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;tmem&quot;</span>, layout=TileLayout(S[(<span class="hljs-number">128</span>, <span class="hljs-number">512</span>) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]))])
+
+        m_st = T.meta_var(bx * BLK_M)
+        n_st = T.meta_var(by * BLK_N)
+        phase_tma: T.int32 = <span class="hljs-number">0</span>
+        phase_mma: T.int32 = <span class="hljs-number">0</span>
+
+        <span class="hljs-comment"># --- Inline helpers ---</span>
+<span class="hljs-meta">        @T.inline</span>
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">tma_load</span>(<span class="hljs-params">k_st</span>):
+            tma_config = T.meta_var({
+                <span class="hljs-string">&quot;mbar&quot;</span>: tma_bar.ptr_to([<span class="hljs-number">0</span>])
+            })
+            Tx.apply(
+                T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes&quot;</span>],
+                Asmem[:, :], A[:, :],
+                box=(BLK_M, BLK_K), coords=(m_st, k_st), swizzle=<span class="hljs-number">3</span>, mbar=tma_config[<span class="hljs-string">&quot;mbar&quot;</span>])
+            Tx.apply(
+                T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes&quot;</span>],
+                Bsmem[:, :], B[:, :],
+                box=(BLK_N, BLK_K), coords=(n_st, k_st), swizzle=<span class="hljs-number">3</span>, mbar=tma_config[<span class="hljs-string">&quot;mbar&quot;</span>])
+            T.ptx.mbarrier.arrive.expect_tx.shared.b64(
+                tma_bar.ptr_to([<span class="hljs-number">0</span>]),
+                (BLK_M * BLK_K + BLK_N * BLK_K) * F16_SIZE
+            )
+
+<span class="hljs-meta">        @T.inline</span>
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">mma</span>(<span class="hljs-params">accum</span>):
+            Tx.apply(
+                T.ptx[<span class="hljs-string">&quot;tcgen05.mma.cta_group::1.kind::f16&quot;</span>],
+                tmem.sub[:, :BLK_N].rearrange(<span class="hljs-string">&quot;(mr m) (nr n) -&gt; mr nr m n&quot;</span>, m=<span class="hljs-number">128</span>, n=<span class="hljs-number">128</span>),
+                Asmem.sub[:, :].rearrange(<span class="hljs-string">&quot;(mr m) (kr k) -&gt; mr kr m k&quot;</span>, m=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                Bsmem.sub[:, :].rearrange(<span class="hljs-string">&quot;(nr n) (kr k) -&gt; nr kr n k&quot;</span>, n=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                instruction_shape=(<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>), accum=accum)
+            T.ptx.tcgen05.commit.cta_group__1.mbarrier__arrive__one.shared__cluster.b64(
+                mma_bar.ptr_to([<span class="hljs-number">0</span>]))
+
+        <span class="hljs-comment"># --- K-loop with TMA async ---</span>
+        tid = T.meta_var(warp_id * <span class="hljs-number">32</span> + lane_id)
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(K_TILES):
+            k_st = T.meta_var(k * BLK_K)
+
+            <span class="hljs-comment"># Single thread issues TMA load</span>
+            <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+                tma_load(k_st)
+
+            <span class="hljs-comment"># Wait for TMA to finish; the mbarrier release carries SMEM</span>
+            <span class="hljs-comment"># visibility to the subsequent MMA, so no extra fence is needed.</span>
+            T.cuda.mbarrier_wait(tma_bar.ptr_to([<span class="hljs-number">0</span>]), phase_tma)
+
+            <span class="hljs-comment"># Single thread issues MMA</span>
+            <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+                mma(accum=k != <span class="hljs-number">0</span>)
+
+            <span class="hljs-comment"># Wait for MMA to finish</span>
+            T.cuda.mbarrier_wait(mma_bar.ptr_to([<span class="hljs-number">0</span>]), phase_mma)
+            phase_tma ^= <span class="hljs-number">1</span>
+            phase_mma ^= <span class="hljs-number">1</span>
+
+        <span class="hljs-comment"># --- TMA Store Writeback ---</span>
+        Dreg = T.alloc_local((BLK_N,), acc_type)
+        Dreg_f16 = T.alloc_local((BLK_N,), d_type)
+        Dreg_wg = Dreg.view(<span class="hljs-number">128</span>, BLK_N,
+                            layout=TileLayout(S[(<span class="hljs-number">128</span>, BLK_N) : (<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)]))
+
+        <span class="hljs-comment"># Read TMEM -&gt; registers (async; wait.ld then cta_sync to ensure read completes)</span>
+        T.ptx.tcgen05.fence__after_thread_sync()
+        Tx.apply(
+            T.ptx[<span class="hljs-string">&quot;tcgen05.ld.sync.aligned.32x32b.x128.b32&quot;</span>],
+            Dreg_wg.sub[:, :].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>),
+            tmem.sub[:, :BLK_N].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>), scope=<span class="hljs-string">&quot;warpgroup&quot;</span>)
+        T.ptx.tcgen05.wait__ld.sync.aligned()
+        T.cuda.cta_sync()
+        <span class="hljs-comment"># Cast fp32 -&gt; fp16</span>
+        <span class="hljs-keyword">for</span> cast_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+            Dreg_f16.sub[:][cast_col] = T.float16(Dreg.sub[:][cast_col])
+        <span class="hljs-comment"># Write registers -&gt; Dsmem, flush, then sync</span>
+        <span class="hljs-keyword">for</span> store_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+            Dsmem.sub[warp_id * <span class="hljs-number">32</span> + lane_id, <span class="hljs-number">0</span>:BLK_N][store_col] = Dreg_f16.sub[:][store_col]
+        T.ptx.fence.proxy.async_.shared__cta()
+        T.cuda.warpgroup_sync(<span class="hljs-number">10</span>)
+        <span class="hljs-comment"># TMA store: Dsmem -&gt; GMEM. One selected thread starts the store and drains the</span>
+        <span class="hljs-comment"># store group before Dsmem is reused.</span>
+        <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+            <span class="hljs-keyword">for</span> store_half <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">2</span>):
+                Tx.apply(
+                    T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group&quot;</span>],
+                    D[:, :], Dsmem.sub[:, :][:, store_half * <span class="hljs-number">64</span>:(store_half + <span class="hljs-number">1</span>) * <span class="hljs-number">64</span>],
+                    box=(BLK_M, <span class="hljs-number">64</span>), coords=(m_st, n_st + store_half * <span class="hljs-number">64</span>), swizzle=<span class="hljs-number">3</span>)
+            T.ptx.cp.async_.bulk.commit_group()
+            T.ptx.cp.async_.bulk.wait_group.read(<span class="hljs-number">0</span>)
+        T.cuda.warpgroup_sync(<span class="hljs-number">10</span>)
+
+        <span class="hljs-comment"># --- Deallocate TMEM ---</span>
+        T.cuda.cta_sync()
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            T.ptx.tcgen05.relinquish_alloc_permit.cta_group__1.sync.aligned()
+            T.ptx.tcgen05.dealloc.cta_group__1.sync.aligned.b32(tmem_addr[<span class="hljs-number">0</span>], <span class="hljs-number">512</span>)
+
+    <span class="hljs-keyword">return</span> kernel
+</code></pre>
+<h3 id="内核中的-tma-配置">内核中的 TMA 配置</h3>
+<p>该内核的大部分逻辑直接继承自第 3 步。以下五项配置决定了 TMA 的行为：</p>
+<ul>
+<li>
+<p><strong>TMA 操作</strong>：<code>Tx.apply</code> 显式选择 TMA 加载指令；其 <code>mbar</code> 参数通过 <code>tma_bar</code> 汇报加载完成状态。</p>
+</li>
+<li>
+<p><strong>字节计数</strong>：<code>(BLK_M * BLK_K + BLK_N * BLK_K) * 2</code> 为两个 fp16 操作数分块所加载的字节总数，<code>arrive.expect_tx(...)</code> 将该计数交给 mbarrier。</p>
+</li>
+<li>
+<p><strong>mbarrier 初始化</strong>：<code>init(tma_bar.ptr_to([0]), 1)</code> 创建供 TMA 加载使用的完成屏障。</p>
+</li>
+<li>
+<p><strong><code>@T.inline</code></strong>：<code>tma_load(...)</code> 和 <code>mma(...)</code> 是辅助函数，它们在编译期直接展开到内核体中，并可访问外层内核作用域内的变量。</p>
+</li>
+<li>
+<p><strong>TMA 存储同步</strong>：尾声（epilogue）阶段先将 fp16 行数据写入 <code>Dsmem</code>。<code>T.ptx.fence.proxy.async_.shared__cta()</code> 与 <code>warpgroup_sync</code> 确保这些由线程写入的 SMEM 值对 TMA 存储通路就绪。随后，存储阶段使用 <code>T.ptx.cp.async_.bulk.commit_group()</code> 与 <code>T.ptx.cp.async_.bulk.wait_group.read(0)</code> 等待 TMA 引擎读完 <code>Dsmem</code>，以便安全复用该缓冲区。</p>
+</li>
+</ul>
+<p>此时数据搬运通路已经正确，但调度仍然是串行的：每次加载完全结束后对应的 MMA 才开始执行，两个引擎依然轮流工作。下一步保留 TMA 加载与存储通路，并引入可复用的 SMEM 阶段以支持预取。</p>
+<h2 id="第-5-步软件流水线pipedepth2">第 5 步：软件流水线（PIPE_DEPTH=2）</h2>
+<p>第 4 步无法重叠加载与计算，因为 SMEM 中只存放了一对操作数分块。下一次加载没有独立的目标槽位；如果提前发起，就会覆盖当前 MMA 正在读取的数据。第 5 步通过对共享内存做双缓冲（double-buffering）来消除这种存储冲突。单 warpgroup 循环目前仍会等待每次 MMA 完成后再发射下一次 TMA 加载，但它现在拥有独立的缓冲阶段，可以在环形队列中预取和复用。</p>
+<blockquote>
+<p><strong>第 5 步执行结构</strong></p>
+<ul>
+<li><strong>作用域</strong>：不变，单个 warpgroup。</li>
+<li><strong>布局</strong>：单对 SMEM 分块扩展为深度为 <code>PIPE_DEPTH</code> 的环形缓冲区。</li>
+<li><strong>派发</strong>：不变，沿用 TMA 加载与 <code>tcgen05</code> MMA；本步加入预取与阶段复用，完整的加载/计算重叠将在第 7 步实现。</li>
+</ul>
+</blockquote>
+<h3 id="流水线走查">流水线走查</h3>
+<p>当 <code>PIPE_DEPTH=2</code> 时，内核分配两个 SMEM 阶段，使加载与 MMA 路径各自拥有独立的槽位。这种分离是实现数据搬运与计算重叠的前提条件，但当前的单 warpgroup 内核仍会先等 MMA 完成再发射下一次 TMA 加载。下图展示了双缓冲所能支撑的目标调度；第 7 步在将 TMA 与 MMA 分配给独立角色后即可达到这一调度。</p>
+<figure class="book-figure"><img src="../assets/images/pipe_depth2.png" alt="PIPE_DEPTH=2 时的目标调度" loading="lazy" /><figcaption>PIPE_DEPTH=2 时的目标调度</figcaption></figure>
+<p>启动阶段，两次 TMA 加载先填满两个槽位。随后主循环等待当前阶段就绪，对其执行 MMA，再将分块 <code>k + PIPE_DEPTH</code> 加载到刚刚释放出来的可复用阶段中。这就建立起了环形缓冲区并预取了前两个分块。</p>
+<p>具体而言，代码相对第 4 步有四处变化：</p>
+<ol>
+<li><code>Asmem</code> 和 <code>Bsmem</code> 增加一个最外层的 <code>PIPE_DEPTH</code> 维度，使每个阶段拥有独立的 SMEM 存储空间。</li>
+<li><code>tma_bar</code> 变为数组，每个阶段对应一个 mbarrier。</li>
+<li>在主 K 循环开始前，内核预先加载前两个阶段。</li>
+<li>主 K 循环使用 <code>stage = k % PIPE_DEPTH</code>：等待当前阶段、在其上执行 MMA，然后复用该阶段去加载第 <code>k + PIPE_DEPTH</code> 个分块。</li>
+</ol>
+<h3 id="流水线机制">流水线机制</h3>
+<p><strong>1. 预取（Prefetch）</strong>：在主循环开始之前，加载前 <code>PIPE_DEPTH</code> 个阶段，使首次迭代即可使用就绪数据：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-built_in">min</span>(PIPE_DEPTH, K_TILES)):
+    tma_load(s, s * BLK_K)
+</code></pre>
+<p><strong>2. 主循环（Main loop）</strong>：对每个 K 分块，等待其对应阶段完成、执行 MMA，然后复用已释放的阶段加载超前 <code>PIPE_DEPTH</code> 步的分块：</p>
+<pre><code class="hljs language-python">stage = k % PIPE_DEPTH
+wait(tma_bar[stage], phase_tma)
+mma(stage, accum)
+wait(mma_bar[<span class="hljs-number">0</span>], phase_mma)
+phase_mma ^= <span class="hljs-number">1</span>
+tma_load(stage, next_k * BLK_K)
+</code></pre>
+<p><strong>3. 相位管理（Phase management）</strong>：正如异步同步章节所述，mbarrier 每完成一轮同步就会翻转相位。两个局部相位变量的推进速率不同，因为一个追踪单个 MMA 累加器，另一个则追踪多个 SMEM 阶段。</p>
+<p>所有 K 迭代共用 <code>mma_bar.ptr_to([0])</code> 来追踪同一个 TMEM 累加器，因此 <code>phase_mma</code> 每次迭代都会翻转。而 TMA 为每个 SMEM 阶段分配了独立屏障：只有当环形指针绕回同一阶段时，该阶段的屏障才进入新一轮，因此 <code>phase_tma</code> 在阶段索引到达环尾之后才翻转：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> stage == PIPE_DEPTH - <span class="hljs-number">1</span>:
+    phase_tma ^= <span class="hljs-number">1</span>
+</code></pre>
+<p><strong>流水线追踪练习</strong>：取 <code>PIPE_DEPTH=2</code> 且 <code>K_TILES=5</code>，手动追踪主循环。对每个 <code>k</code>，记录 <code>stage</code>、传入等待函数的 <code>phase_tma</code> 和 <code>phase_mma</code> 的值，以及该次迭代是否发射了新的预取。<code>phase_tma</code> 在哪里翻转？为什么最后两次迭代不再发射预取？</p>
+<h3 id="完整内核-2">完整内核</h3>
+<p>完整内核保留第 4 步的 TMA 加载与存储路径，并加入上述分阶段缓冲区与相位逻辑。导入语句不变：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> tvm_tirx
+<span class="hljs-keyword">from</span> tvm_tirx.script <span class="hljs-keyword">import</span> tirx <span class="hljs-keyword">as</span> T
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.script <span class="hljs-keyword">import</span> tile <span class="hljs-keyword">as</span> Tx
+<span class="hljs-keyword">from</span> tvm_tirx.tirx.layout <span class="hljs-keyword">import</span> TileLayout, S
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.axis <span class="hljs-keyword">import</span> TLane, TCol, tid_in_wg
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.lang <span class="hljs-keyword">import</span> SMEMPool
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.layout <span class="hljs-keyword">import</span> mma_shared_layout, SwizzleMode
+</code></pre>
+<p>内核封装在 <code>hgemm_v5(M, N, K)</code> 中。常量 <code>PIPE_DEPTH=2</code> 设定了流水线阶段数（此处为 2，即精确的双缓冲）：</p>
+<pre><code class="hljs language-python">PIPE_DEPTH = <span class="hljs-number">2</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">hgemm_v5</span>(<span class="hljs-params">M, N, K</span>):
+    a_type = <span class="hljs-string">&quot;float16&quot;</span>
+    b_type = <span class="hljs-string">&quot;float16&quot;</span>
+    d_type = <span class="hljs-string">&quot;float16&quot;</span>
+    acc_type = <span class="hljs-string">&quot;float32&quot;</span>
+    F16_SIZE = <span class="hljs-number">2</span>
+    BLK_M, BLK_N, BLK_K = <span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">64</span>
+    K_TILES = K // BLK_K
+
+    <span class="hljs-comment"># Double-buffered layouts: first dimension is pipeline stage</span>
+    A_layout = mma_shared_layout(a_type, SwizzleMode.SWIZZLE_128B_ATOM,
+                                  (PIPE_DEPTH, BLK_M, BLK_K))
+    B_layout = mma_shared_layout(b_type, SwizzleMode.SWIZZLE_128B_ATOM,
+                                  (PIPE_DEPTH, BLK_N, BLK_K))
+    D_layout = mma_shared_layout(d_type, SwizzleMode.SWIZZLE_128B_ATOM,
+                                  (BLK_M, BLK_N))
+
+<span class="hljs-meta">    @T.function</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">kernel</span>(<span class="hljs-params">
+        A: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, K</span>), a_type</span>),
+        B: T.Tensor(<span class="hljs-params">(<span class="hljs-params">N, K</span>), b_type</span>),
+        D: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, N</span>), d_type</span>),
+    </span>):
+        T.device_entry(launch=T.cuda.LaunchConfig(grid=[M // BLK_M, N // BLK_N], block=<span class="hljs-number">128</span>))
+        bx, by = (T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>), T.cuda.block_idx(<span class="hljs-string">&quot;y&quot;</span>))
+        wg_id = T.cuda.warpgroup_id()
+        warp_id = T.cuda.warp_in_warpgroup()
+        lane_id = T.cuda.lane_id()
+
+        <span class="hljs-comment"># --- SMEM allocation ---</span>
+        pool = SMEMPool()
+        tmem_addr = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint32&quot;</span>)
+        <span class="hljs-comment"># Double-buffered TMA barriers (one per stage), single MMA barrier</span>
+        tma_bar = pool.alloc((PIPE_DEPTH,), <span class="hljs-string">&quot;uint64&quot;</span>, align=<span class="hljs-number">8</span>)
+        mma_bar = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>, align=<span class="hljs-number">8</span>)
+        pool.move_base_to(<span class="hljs-number">1024</span>)
+        Asmem = pool.alloc((PIPE_DEPTH, BLK_M, BLK_K), a_type, layout=A_layout, align=<span class="hljs-number">1024</span>)
+        Bsmem = pool.alloc((PIPE_DEPTH, BLK_N, BLK_K), b_type, layout=B_layout, align=<span class="hljs-number">1024</span>)
+        Dsmem = pool.alloc((BLK_M, BLK_N), d_type, layout=D_layout, align=<span class="hljs-number">1024</span>)
+        pool.commit()
+
+        <span class="hljs-comment"># Initialize barriers: PIPE_DEPTH for TMA, 1 for MMA</span>
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            <span class="hljs-keyword">if</span> lane_id == <span class="hljs-number">0</span>:
+                T.ptx.mbarrier.init.shared.b64(mma_bar.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">1</span>)
+                <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(PIPE_DEPTH):
+                    T.ptx.mbarrier.init.shared.b64(tma_bar.ptr_to([s]), <span class="hljs-number">1</span>)
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            T.ptx.tcgen05.alloc.cta_group__1.sync.aligned.shared__cta.b32(
+                tmem_addr.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">512</span>)
+
+        T.ptx.fence.proxy.async_.shared__cta()
+        T.ptx.fence.mbarrier_init.release.cluster()
+        T.cuda.cta_sync()
+
+        tmem = T.cuda.decl_tmem(tmem_addr[<span class="hljs-number">0</span>], ty_args=[T.Tensor((<span class="hljs-number">128</span>, <span class="hljs-number">512</span>), acc_type, scope=<span class="hljs-string">&quot;tmem&quot;</span>, layout=TileLayout(S[(<span class="hljs-number">128</span>, <span class="hljs-number">512</span>) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]))])
+
+        m_st = T.meta_var(bx * BLK_M)
+        n_st = T.meta_var(by * BLK_N)
+        phase_tma: T.int32 = <span class="hljs-number">0</span>
+        phase_mma: T.int32 = <span class="hljs-number">0</span>
+
+<span class="hljs-meta">        @T.inline</span>
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">tma_load</span>(<span class="hljs-params">stage, k_offset</span>):
+            tma_config = T.meta_var({
+                <span class="hljs-string">&quot;mbar&quot;</span>: tma_bar.ptr_to([stage])
+            })
+            transfer_tile = T.decl_tensor(Asmem.ptr_to([stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+                (BLK_M, BLK_K), a_type, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+                layout=mma_shared_layout(a_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, BLK_K)))])
+            Tx.apply(
+                T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes&quot;</span>],
+                transfer_tile[:, :], A[:, :],
+                box=(BLK_M, BLK_K), coords=(m_st, k_offset), swizzle=<span class="hljs-number">3</span>, mbar=tma_config[<span class="hljs-string">&quot;mbar&quot;</span>])
+            transfer_tile = T.decl_tensor(Bsmem.ptr_to([stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+                (BLK_N, BLK_K), b_type, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+                layout=mma_shared_layout(b_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_N, BLK_K)))])
+            Tx.apply(
+                T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes&quot;</span>],
+                transfer_tile[:, :], B[:, :],
+                box=(BLK_N, BLK_K), coords=(n_st, k_offset), swizzle=<span class="hljs-number">3</span>, mbar=tma_config[<span class="hljs-string">&quot;mbar&quot;</span>])
+            T.ptx.mbarrier.arrive.expect_tx.shared.b64(
+                tma_bar.ptr_to([stage]),
+                (BLK_M * BLK_K + BLK_N * BLK_K) * F16_SIZE)
+
+<span class="hljs-meta">        @T.inline</span>
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">mma</span>(<span class="hljs-params">stage, accum</span>):
+            mma_A = T.decl_tensor(Asmem.ptr_to([stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+                (BLK_M, BLK_K), a_type, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+                layout=mma_shared_layout(a_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, BLK_K)))])
+            mma_B = T.decl_tensor(Bsmem.ptr_to([stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+                (BLK_N, BLK_K), b_type, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+                layout=mma_shared_layout(b_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_N, BLK_K)))])
+            Tx.apply(
+                T.ptx[<span class="hljs-string">&quot;tcgen05.mma.cta_group::1.kind::f16&quot;</span>],
+                tmem.sub[:, :BLK_N].rearrange(<span class="hljs-string">&quot;(mr m) (nr n) -&gt; mr nr m n&quot;</span>, m=<span class="hljs-number">128</span>, n=<span class="hljs-number">128</span>),
+                mma_A.rearrange(<span class="hljs-string">&quot;(mr m) (kr k) -&gt; mr kr m k&quot;</span>, m=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                mma_B.rearrange(<span class="hljs-string">&quot;(nr n) (kr k) -&gt; nr kr n k&quot;</span>, n=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                instruction_shape=(<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>), accum=accum)
+            T.ptx.tcgen05.commit.cta_group__1.mbarrier__arrive__one.shared__cluster.b64(
+                mma_bar.ptr_to([<span class="hljs-number">0</span>]))
+
+        tid = T.meta_var(warp_id * <span class="hljs-number">32</span> + lane_id)
+
+        <span class="hljs-comment"># === Prefetch: load first PIPE_DEPTH stages ===</span>
+        <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+            <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-built_in">min</span>(PIPE_DEPTH, K_TILES)):
+                tma_load(s, s * BLK_K)
+
+        <span class="hljs-comment"># === Main loop ===</span>
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(K_TILES):
+            stage = k % PIPE_DEPTH
+
+            <span class="hljs-comment"># Wait for TMA to finish loading this stage</span>
+            T.cuda.mbarrier_wait(tma_bar.ptr_to([stage]), phase_tma)
+
+            <span class="hljs-comment"># MMA on this stage&#x27;s data</span>
+            <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+                mma(stage, accum=(k != <span class="hljs-number">0</span>))
+
+            T.cuda.mbarrier_wait(mma_bar.ptr_to([<span class="hljs-number">0</span>]), phase_mma)
+            phase_mma ^= <span class="hljs-number">1</span>
+
+            <span class="hljs-comment"># Issue next prefetch load (k + PIPE_DEPTH)</span>
+            next_k = k + PIPE_DEPTH
+            <span class="hljs-keyword">if</span> next_k &lt; K_TILES:
+                <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+                    tma_load(stage, next_k * BLK_K)
+
+            <span class="hljs-comment"># Flip TMA phase after the last stage, for the next ring traversal</span>
+            <span class="hljs-keyword">if</span> stage == PIPE_DEPTH - <span class="hljs-number">1</span>:
+                phase_tma ^= <span class="hljs-number">1</span>
+
+        <span class="hljs-comment"># === TMA Store Writeback: TMEM -&gt; RF -&gt; Dsmem -&gt; TMA -&gt; GMEM ===</span>
+        Dreg = T.alloc_local((BLK_N,), acc_type)
+        Dreg_f16 = T.alloc_local((BLK_N,), d_type)
+        Dreg_wg = Dreg.view(<span class="hljs-number">128</span>, BLK_N,
+                            layout=TileLayout(S[(<span class="hljs-number">128</span>, BLK_N) : (<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)]))
+        T.ptx.tcgen05.fence__after_thread_sync()
+        Tx.apply(
+            T.ptx[<span class="hljs-string">&quot;tcgen05.ld.sync.aligned.32x32b.x128.b32&quot;</span>],
+            Dreg_wg.sub[:, :].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>),
+            tmem.sub[:, :BLK_N].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>), scope=<span class="hljs-string">&quot;warpgroup&quot;</span>)
+        T.ptx.tcgen05.wait__ld.sync.aligned()
+        T.cuda.cta_sync()
+        <span class="hljs-keyword">for</span> cast_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+            Dreg_f16.sub[:][cast_col] = T.float16(Dreg.sub[:][cast_col])
+        <span class="hljs-keyword">for</span> store_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+            Dsmem.sub[warp_id * <span class="hljs-number">32</span> + lane_id, <span class="hljs-number">0</span>:BLK_N][store_col] = Dreg_f16.sub[:][store_col]
+        T.ptx.fence.proxy.async_.shared__cta()
+        T.cuda.warpgroup_sync(<span class="hljs-number">10</span>)
+        <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+            <span class="hljs-keyword">for</span> store_half <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">2</span>):
+                transfer_tile = T.decl_tensor(Dsmem.ptr_to([<span class="hljs-number">0</span>, store_half * <span class="hljs-number">64</span>]), ty_args=[T.Tensor(
+                    (BLK_M, <span class="hljs-number">64</span>), d_type, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+                    layout=mma_shared_layout(d_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, <span class="hljs-number">64</span>)))])
+                Tx.apply(
+                    T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group&quot;</span>],
+                    D[:, :], transfer_tile[:, :],
+                    box=(BLK_M, <span class="hljs-number">64</span>), coords=(m_st, n_st + store_half * <span class="hljs-number">64</span>), swizzle=<span class="hljs-number">3</span>)
+            T.ptx.cp.async_.bulk.commit_group()
+            T.ptx.cp.async_.bulk.wait_group.read(<span class="hljs-number">0</span>)
+        T.cuda.warpgroup_sync(<span class="hljs-number">10</span>)
+
+        <span class="hljs-comment"># Deallocate TMEM</span>
+        T.cuda.cta_sync()
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            T.ptx.tcgen05.relinquish_alloc_permit.cta_group__1.sync.aligned()
+            T.ptx.tcgen05.dealloc.cta_group__1.sync.aligned.b32(tmem_addr[<span class="hljs-number">0</span>], <span class="hljs-number">512</span>)
+
+    <span class="hljs-keyword">return</span> kernel
+</code></pre>
+<h2 id="第-6-步持久化内核与分块调度器">第 6 步：持久化内核与分块调度器</h2>
+<p>前面几步优化的是单个输出分块内部的执行方式；第 6 步则转向跨分块的调度策略。</p>
+<p>第 5 步为每一个 $128\times128$ 的输出分块启动一个 CTA。因此，一个 $4096\times4096$ 的输出矩阵需要启动 1024 个 CTA。每个 CTA 都要执行一次独立的初始化流程，算完单个分块后便退出。</p>
+<p>而持久化内核（persistent kernel）则改为启动固定数量的 CTA，让每个 CTA 顺序处理多个输出分块。这不仅将初始化开销分摊到多个分块上，还将分块分配权转移至内核内部，使调度器能够选择有助于提升操作数局部性的访问顺序。</p>
+<blockquote>
+<p><strong>第 6 步执行结构</strong></p>
+<ul>
+<li><strong>作用域</strong>：固定规模的持久化 CTA 池，每个 CTA 通过调度器循环处理多个输出分块。</li>
+<li><strong>布局</strong>：不变，沿用相同的单分块 SMEM / TMEM / 寄存器路径。</li>
+<li><strong>派发</strong>：不变。</li>
+</ul>
+</blockquote>
+<h3 id="持久化调度">持久化调度</h3>
+<p>持久化内核采用规模更小的一维网格（1D grid）。本示例设置 <code>SM_COUNT=148</code> 并启动 148 个持久化 CTA。每个 CTA 从调度器领取一个输出分块，完成计算后再请求下一个，直到所有分块处理完毕。<code>SM_COUNT</code> 决定了内核启动的持久化 CTA 总数；实际能同时驻留多少个 CTA 以及由哪些 SM 执行，仍由占用率（occupancy）与硬件调度决定——CTA 并不会被永久绑定到某个特定 SM 上。</p>
+<p>由于单个 CTA 会连续处理多个分块，它只需一次性分配 TMEM、初始化屏障以及创建调度器状态。这些资源会一直保留，直到该 CTA 完成其全部被指派的工作。</p>
+<p>调度器还会改变逻辑分块的编号顺序。<code>l2_group_size=8</code> 沿着 M 维度将 8 行连续的输出分块划为一组。在每个分组内，分块 ID 先沿这 8 行向下遍历完当前 N 分块列，然后再前进到下一列。这种排布让共享同一个 B 分块的工作在调度序列中紧邻排列，同时在较短时间窗口内重复访问同一组 A 分块。尽管各 CTA 依然独立搬运数据，且硬件可能以不同顺序调度执行它们，但这种编号方式提高了 L2 缓存复用的概率。</p>
+<pre><code class="hljs language-python">bx = T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>)  <span class="hljs-comment"># 1D persistent grid</span>
+
+tile_scheduler = ClusterPersistentScheduler2D(
+    <span class="hljs-string">&quot;ts&quot;</span>,
+    num_m_tiles=M // BLK_M,
+    num_n_tiles=N // BLK_N,
+    l2_group_size=<span class="hljs-number">8</span>,
+    num_clusters=SM_COUNT
+)
+tile_scheduler.init(bx)
+</code></pre>
+<p>当一个 CTA 开始处理下一个输出分块时，它会复用同一组 TMA 和 MMA 屏障。因此，局部保存的相位奇偶性必须与每个屏障的当前状态保持一致。</p>
+<p>在当前参数下，每个输出分块包含 64 次 K 迭代：<code>mma_bar</code> 被使用 64 次，两个 TMA 阶段屏障各被使用 32 次。由于这些使用次数全都是偶数，每个屏障在单个分块结束时都会回到初始奇偶状态，因此下一个分块可以直接把局部相位重置为零：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">while</span> tile_scheduler.valid():
+    phase_tma: T.int32 = <span class="hljs-number">0</span>
+    phase_mma: T.int32 = <span class="hljs-number">0</span>
+    ...
+</code></pre>
+<p>如果修改 <code>K</code>、<code>BLK_K</code> 或 <code>PIPE_DEPTH</code> 导致任意一个屏障在单个输出分块中经历奇数轮同步，那么其相位奇偶性就不能简单重置为零。下面的外层包装函数通过断言（assertion）限制了该实现所支持的参数组合。</p>
+<h3 id="完整内核-3">完整内核</h3>
+<p>第 6 步保留第 5 步的分阶段 K 循环，并将其嵌套在遍历输出分块的外层循环内。唯一新增的依赖是分块调度器：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> tvm_tirx
+<span class="hljs-keyword">from</span> tvm_tirx.script <span class="hljs-keyword">import</span> tirx <span class="hljs-keyword">as</span> T
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.script <span class="hljs-keyword">import</span> tile <span class="hljs-keyword">as</span> Tx
+<span class="hljs-keyword">from</span> tvm_tirx.tirx.layout <span class="hljs-keyword">import</span> TileLayout, S
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.axis <span class="hljs-keyword">import</span> TLane, TCol, tid_in_wg
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.lang <span class="hljs-keyword">import</span> SMEMPool
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.layout <span class="hljs-keyword">import</span> mma_shared_layout, SwizzleMode
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.lang.tile_scheduler <span class="hljs-keyword">import</span> ClusterPersistentScheduler2D
+</code></pre>
+<p>启动网格现在包含 <code>SM_COUNT</code> 个 CTA，而不再是为每个 <code>(M, N)</code> 输出分块启动一个 CTA。<code>ClusterPersistentScheduler2D</code> 负责为这些持久化 CTA 分配分块：</p>
+<pre><code class="hljs language-python">SM_COUNT = <span class="hljs-number">148</span>  <span class="hljs-comment"># Number of SMs on NVIDIA B200 GPU</span>
+PIPE_DEPTH = <span class="hljs-number">2</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">hgemm_v6</span>(<span class="hljs-params">M, N, K</span>):
+    a_type = <span class="hljs-string">&quot;float16&quot;</span>
+    b_type = <span class="hljs-string">&quot;float16&quot;</span>
+    d_type = <span class="hljs-string">&quot;float16&quot;</span>
+    acc_type = <span class="hljs-string">&quot;float32&quot;</span>
+    F16_SIZE = <span class="hljs-number">2</span>
+    BLK_M, BLK_N, BLK_K = <span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">64</span>
+    <span class="hljs-keyword">assert</span> K % BLK_K == <span class="hljs-number">0</span>, <span class="hljs-string">&quot;K must be divisible by BLK_K&quot;</span>
+    K_TILES = K // BLK_K
+    <span class="hljs-keyword">assert</span> K_TILES % (<span class="hljs-number">2</span> * PIPE_DEPTH) == <span class="hljs-number">0</span>, (
+        <span class="hljs-string">&quot;K_TILES must be divisible by 2 * PIPE_DEPTH&quot;</span>
+    )
+
+    A_layout = mma_shared_layout(a_type, SwizzleMode.SWIZZLE_128B_ATOM,
+                                  (PIPE_DEPTH, BLK_M, BLK_K))
+    B_layout = mma_shared_layout(b_type, SwizzleMode.SWIZZLE_128B_ATOM,
+                                  (PIPE_DEPTH, BLK_N, BLK_K))
+    D_layout = mma_shared_layout(d_type, SwizzleMode.SWIZZLE_128B_ATOM,
+                                  (BLK_M, BLK_N))
+
+<span class="hljs-meta">    @T.function</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">kernel</span>(<span class="hljs-params">
+        A: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, K</span>), a_type</span>),
+        B: T.Tensor(<span class="hljs-params">(<span class="hljs-params">N, K</span>), b_type</span>),
+        D: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, N</span>), d_type</span>),
+    </span>):
+        T.device_entry(launch=T.cuda.LaunchConfig(grid=[SM_COUNT], block=<span class="hljs-number">128</span>))
+        <span class="hljs-comment"># 1D grid: one CTA per SM (not a 2D grid anymore!)</span>
+        bx = T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>)
+        wg_id = T.cuda.warpgroup_id()
+        warp_id = T.cuda.warp_in_warpgroup()
+        lane_id = T.cuda.lane_id()
+
+        <span class="hljs-comment"># --- SMEM allocation (same as Step 5) ---</span>
+        pool = SMEMPool()
+        tmem_addr = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint32&quot;</span>)
+        tma_bar = pool.alloc((PIPE_DEPTH,), <span class="hljs-string">&quot;uint64&quot;</span>, align=<span class="hljs-number">8</span>)
+        mma_bar = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>, align=<span class="hljs-number">8</span>)
+        pool.move_base_to(<span class="hljs-number">1024</span>)
+        Asmem = pool.alloc((PIPE_DEPTH, BLK_M, BLK_K), a_type, layout=A_layout, align=<span class="hljs-number">1024</span>)
+        Bsmem = pool.alloc((PIPE_DEPTH, BLK_N, BLK_K), b_type, layout=B_layout, align=<span class="hljs-number">1024</span>)
+        Dsmem = pool.alloc((BLK_M, BLK_N), d_type, layout=D_layout, align=<span class="hljs-number">1024</span>)
+        pool.commit()
+
+        <span class="hljs-comment"># --- Barrier + TMEM init (same as Step 5) ---</span>
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span> <span class="hljs-keyword">and</span> lane_id == <span class="hljs-number">0</span>:
+            T.ptx.mbarrier.init.shared.b64(mma_bar.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">1</span>)
+            <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(PIPE_DEPTH):
+                T.ptx.mbarrier.init.shared.b64(tma_bar.ptr_to([s]), <span class="hljs-number">1</span>)
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            T.ptx.tcgen05.alloc.cta_group__1.sync.aligned.shared__cta.b32(
+                tmem_addr.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">512</span>)
+        T.ptx.fence.proxy.async_.shared__cta()
+        T.ptx.fence.mbarrier_init.release.cluster()
+        T.cuda.cta_sync()
+
+        tmem = T.cuda.decl_tmem(tmem_addr[<span class="hljs-number">0</span>], ty_args=[T.Tensor((<span class="hljs-number">128</span>, <span class="hljs-number">512</span>), acc_type, scope=<span class="hljs-string">&quot;tmem&quot;</span>, layout=TileLayout(S[(<span class="hljs-number">128</span>, <span class="hljs-number">512</span>) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]))])
+
+        <span class="hljs-comment"># Tile scheduler: assigns tiles to CTAs in L2-friendly order</span>
+        tile_scheduler = ClusterPersistentScheduler2D(
+            <span class="hljs-string">&quot;ts&quot;</span>,
+            num_m_tiles=M // BLK_M,
+            num_n_tiles=N // BLK_N,
+            l2_group_size=<span class="hljs-number">8</span>,
+            num_clusters=SM_COUNT
+        )
+        tile_scheduler.init(bx)
+
+        tid = T.meta_var(warp_id * <span class="hljs-number">32</span> + lane_id)
+
+<span class="hljs-meta">        @T.inline</span>
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">tma_load</span>(<span class="hljs-params">stage, k_offset, m_st, n_st</span>):
+            tma_config = T.meta_var({
+                <span class="hljs-string">&quot;mbar&quot;</span>: tma_bar.ptr_to([stage])
+            })
+            transfer_tile = T.decl_tensor(Asmem.ptr_to([stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+                (BLK_M, BLK_K), a_type, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+                layout=mma_shared_layout(a_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, BLK_K)))])
+            Tx.apply(
+                T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes&quot;</span>],
+                transfer_tile[:, :], A[:, :],
+                box=(BLK_M, BLK_K), coords=(m_st, k_offset), swizzle=<span class="hljs-number">3</span>, mbar=tma_config[<span class="hljs-string">&quot;mbar&quot;</span>])
+            transfer_tile = T.decl_tensor(Bsmem.ptr_to([stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+                (BLK_N, BLK_K), b_type, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+                layout=mma_shared_layout(b_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_N, BLK_K)))])
+            Tx.apply(
+                T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes&quot;</span>],
+                transfer_tile[:, :], B[:, :],
+                box=(BLK_N, BLK_K), coords=(n_st, k_offset), swizzle=<span class="hljs-number">3</span>, mbar=tma_config[<span class="hljs-string">&quot;mbar&quot;</span>])
+            T.ptx.mbarrier.arrive.expect_tx.shared.b64(
+                tma_bar.ptr_to([stage]),
+                (BLK_M * BLK_K + BLK_N * BLK_K) * F16_SIZE)
+
+<span class="hljs-meta">        @T.inline</span>
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">mma</span>(<span class="hljs-params">stage, accum</span>):
+            mma_A = T.decl_tensor(Asmem.ptr_to([stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+                (BLK_M, BLK_K), a_type, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+                layout=mma_shared_layout(a_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, BLK_K)))])
+            mma_B = T.decl_tensor(Bsmem.ptr_to([stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+                (BLK_N, BLK_K), b_type, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+                layout=mma_shared_layout(b_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_N, BLK_K)))])
+            Tx.apply(
+                T.ptx[<span class="hljs-string">&quot;tcgen05.mma.cta_group::1.kind::f16&quot;</span>],
+                tmem.sub[:, :BLK_N].rearrange(<span class="hljs-string">&quot;(mr m) (nr n) -&gt; mr nr m n&quot;</span>, m=<span class="hljs-number">128</span>, n=<span class="hljs-number">128</span>),
+                mma_A.rearrange(<span class="hljs-string">&quot;(mr m) (kr k) -&gt; mr kr m k&quot;</span>, m=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                mma_B.rearrange(<span class="hljs-string">&quot;(nr n) (kr k) -&gt; nr kr n k&quot;</span>, n=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                instruction_shape=(<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>), accum=accum)
+            T.ptx.tcgen05.commit.cta_group__1.mbarrier__arrive__one.shared__cluster.b64(
+                mma_bar.ptr_to([<span class="hljs-number">0</span>]))
+
+        <span class="hljs-comment"># === Outer loop: iterate over tiles ===</span>
+        <span class="hljs-keyword">while</span> tile_scheduler.valid():
+            <span class="hljs-comment"># Get current tile position from scheduler</span>
+            m_st = T.meta_var(tile_scheduler.m_idx * BLK_M)
+            n_st = T.meta_var(tile_scheduler.n_idx * BLK_N)
+
+            <span class="hljs-comment"># === Inner loop: same pipeline as Step 5 ===</span>
+            phase_tma: T.int32 = <span class="hljs-number">0</span>
+            phase_mma: T.int32 = <span class="hljs-number">0</span>
+
+            <span class="hljs-comment"># Prefetch first PIPE_DEPTH stages</span>
+            <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+                <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-built_in">min</span>(PIPE_DEPTH, K_TILES)):
+                    tma_load(s, s * BLK_K, m_st, n_st)
+
+            <span class="hljs-comment"># Main K-loop</span>
+            <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(K_TILES):
+                stage = k % PIPE_DEPTH
+                T.cuda.mbarrier_wait(tma_bar.ptr_to([stage]), phase_tma)
+                <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+                    mma(stage, accum=(k != <span class="hljs-number">0</span>))
+                T.cuda.mbarrier_wait(mma_bar.ptr_to([<span class="hljs-number">0</span>]), phase_mma)
+                phase_mma ^= <span class="hljs-number">1</span>
+                next_k = k + PIPE_DEPTH
+                <span class="hljs-keyword">if</span> next_k &lt; K_TILES:
+                    <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+                        tma_load(stage, next_k * BLK_K, m_st, n_st)
+                <span class="hljs-keyword">if</span> stage == PIPE_DEPTH - <span class="hljs-number">1</span>:
+                    phase_tma ^= <span class="hljs-number">1</span>
+
+            <span class="hljs-comment"># === TMA Store Writeback: TMEM -&gt; RF -&gt; Dsmem -&gt; TMA -&gt; GMEM ===</span>
+            Dreg = T.alloc_local((BLK_N,), acc_type)
+            Dreg_f16 = T.alloc_local((BLK_N,), d_type)
+            Dreg_wg = Dreg.view(<span class="hljs-number">128</span>, BLK_N,
+                                layout=TileLayout(S[(<span class="hljs-number">128</span>, BLK_N) : (<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)]))
+            T.ptx.tcgen05.fence__after_thread_sync()
+            Tx.apply(
+                T.ptx[<span class="hljs-string">&quot;tcgen05.ld.sync.aligned.32x32b.x128.b32&quot;</span>],
+                Dreg_wg.sub[:, :].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>),
+                tmem.sub[:, :BLK_N].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>), scope=<span class="hljs-string">&quot;warpgroup&quot;</span>)
+            T.ptx.tcgen05.wait__ld.sync.aligned()
+            T.cuda.cta_sync()
+            <span class="hljs-keyword">for</span> cast_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+                Dreg_f16.sub[:][cast_col] = T.float16(Dreg.sub[:][cast_col])
+            <span class="hljs-keyword">for</span> store_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+                Dsmem.sub[warp_id * <span class="hljs-number">32</span> + lane_id, <span class="hljs-number">0</span>:BLK_N][store_col] = Dreg_f16.sub[:][store_col]
+            T.ptx.fence.proxy.async_.shared__cta()
+            T.cuda.warpgroup_sync(<span class="hljs-number">10</span>)
+            <span class="hljs-keyword">if</span> tid == <span class="hljs-number">0</span>:
+                <span class="hljs-keyword">for</span> store_half <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">2</span>):
+                    transfer_tile = T.decl_tensor(Dsmem.ptr_to([<span class="hljs-number">0</span>, store_half * <span class="hljs-number">64</span>]), ty_args=[T.Tensor(
+                        (BLK_M, <span class="hljs-number">64</span>), d_type, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+                        layout=mma_shared_layout(d_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, <span class="hljs-number">64</span>)))])
+                    Tx.apply(
+                        T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group&quot;</span>],
+                        D[:, :], transfer_tile[:, :],
+                        box=(BLK_M, <span class="hljs-number">64</span>), coords=(m_st, n_st + store_half * <span class="hljs-number">64</span>), swizzle=<span class="hljs-number">3</span>)
+                T.ptx.cp.async_.bulk.commit_group()
+                T.ptx.cp.async_.bulk.wait_group.read(<span class="hljs-number">0</span>)
+            T.cuda.warpgroup_sync(<span class="hljs-number">10</span>)
+
+            T.cuda.cta_sync()
+            tile_scheduler.next_tile()  <span class="hljs-comment"># Move to next tile</span>
+
+        <span class="hljs-comment"># Deallocate TMEM</span>
+        T.cuda.cta_sync()
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            T.ptx.tcgen05.relinquish_alloc_permit.cta_group__1.sync.aligned()
+            T.ptx.tcgen05.dealloc.cta_group__1.sync.aligned.b32(tmem_addr[<span class="hljs-number">0</span>], <span class="hljs-number">512</span>)
+
+    <span class="hljs-keyword">return</span> kernel
+</code></pre>
+<h2 id="练习">练习</h2>
+<ol>
+<li>在第 4 步中，<code>arrive.expect_tx</code> 使用的字节数为 <code>(BLK_M * BLK_K + BLK_N * BLK_K) * 2</code>。如果该字节计数偏小或偏大，mbarrier 会等待什么状态，分别会导致什么后果？</li>
+<li>在第 5 步中，为什么每个 SMEM 阶段都需要独立的 TMA 屏障，而不能让两个阶段共用同一个 <code>tma_bar</code>？</li>
+<li>在第 6 步中，当输出尺寸为 $4096 \times 4096$ 且 <code>BLK_M=BLK_N=128</code> 时，总共有多少个输出分块？在 <code>SM_COUNT=148</code> 的配置下，每个持久化 CTA 平均处理多少个分块？</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gemm-basics/"><span class="pager-dir">← 上一章 (Ch 12)</span><span class="pager-title">GEMM I：分块与 Tensor Core</span></a>
+        <a class="pager-card next" href="../gemm-advanced/"><span class="pager-dir">下一章 (Ch 14) →</span><span class="pager-title">GEMM III：Warp 专业化与 2-CTA</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#第-4-步tma-异步加载">第 4 步：TMA 异步加载</a></li><li class="toc-h3"><a href="#发射-tma-加载">发射 TMA 加载</a></li><li class="toc-h3"><a href="#tma-加载与存储同步">TMA 加载与存储同步</a></li><li class="toc-h3"><a href="#完整内核">完整内核</a></li><li class="toc-h3"><a href="#内核中的-tma-配置">内核中的 TMA 配置</a></li><li class="toc-h2"><a href="#第-5-步软件流水线pipedepth2">第 5 步：软件流水线（PIPE_DEPTH=2）</a></li><li class="toc-h3"><a href="#流水线走查">流水线走查</a></li><li class="toc-h3"><a href="#流水线机制">流水线机制</a></li><li class="toc-h3"><a href="#完整内核-2">完整内核</a></li><li class="toc-h2"><a href="#第-6-步持久化内核与分块调度器">第 6 步：持久化内核与分块调度器</a></li><li class="toc-h3"><a href="#持久化调度">持久化调度</a></li><li class="toc-h3"><a href="#完整内核-3">完整内核</a></li><li class="toc-h2"><a href="#练习">练习</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>附录 D：TIRx 编译器架构与 Lowering 管线内部实现 · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="从高层 TIRx Script AST 到 Layout 展开、Intrinsic 降级与 PTX/CUDA 生成" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/appendix-compiler-internals/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link active" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">App D · 完整译文版</div>
+        <h1 class="chapter-title">附录 D：TIRx 编译器架构与 Lowering 管线内部实现</h1>
+        <p class="chapter-subtitle">从高层 TIRx Script AST 到 Layout 展开、Intrinsic 降级与 PTX/CUDA 生成</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/appendix-compiler-internals/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本附录介绍 TIRx 编译器如何将手写的模块降级（lower）为 CPU 端启动器（launcher）与 GPU 设备端（device）代码。内容将沿着编译管线，从高层 TIRx 构造一路追踪至 Host/Device 分离与 CUDA 代码生成。</p>
+<h2 id="tirx-lowering-管线">TIRx Lowering 管线</h2>
+<p><code>tvm.compile(mod, target, tir_pipeline=&quot;tirx&quot;)</code> 接收一个 TIRx 模块，最终生成两部分代码：负责准备参数并启动 GPU Kernel 的 CPU 端启动器，以及执行实际计算的 GPU Kernel。编译器通过一组按固定顺序排列的 Pass 来完成这一转换，每个 Pass 都会对 IR 执行特定的变换、校验或注解。</p>
+<p>精确的 Pass 执行顺序定义在 Apache TVM 的 <a href="https://github.com/apache/tvm/blob/v0.26.0/python/tvm/tirx/compilation_pipeline.py"><code>python/tvm/tirx/compilation_pipeline.py</code></a> 中。</p>
+<h3 id="整体编译路径">整体编译路径</h3>
+<p><code>target</code> 用于标识目标硬件与代码生成后端。下面的示例采用 CUDA 作为设备端后端、LLVM 作为宿主机（host）端后端。<code>tvm.compile</code> 首先将该目标信息附加到模块上，然后运行模块级的 <strong>tirx pipeline</strong>。一旦管线将 CPU 端的宿主机函数与 GPU 端的设备端函数分离，两者会各自进入面向特定目标的终结化（finalization）路径，最后完成代码生成：</p>
+<pre><code class="hljs language-text">authored TIRx
+      │ BindTarget
+      ▼
+tirx_pipeline
+(SplitHostDevice creates the two paths)
+      ├── host PrimFunc   ──host finalization──▶ C/LLVM
+      └── device PrimFunc ─device finalization─▶ CUDA
+</code></pre>
+<p><code>PrimFunc</code> 是 TIR 对函数的表示形式。上方的 host <code>PrimFunc</code> 即 CPU 端启动器，而 device <code>PrimFunc</code> 即 GPU Kernel。<code>Finalization</code>（终结化）指在最终代码生成之前执行的最后一组面向特定目标的变换。</p>
+<h3 id="tirxpipeline-内部的-pass-执行顺序"><code>tirx_pipeline</code> 内部的 Pass 执行顺序</h3>
+<p>下表按执行顺序列出了管线中的全部 19 个步骤。ABI（Application Binary Interface，应用程序二进制接口）指函数之间的调用约定；表中的 ABI Pass 会将普通的 TIR 函数改写为运行时（runtime）可直接调用的形式。<code>PassContext</code> 用于保存编译器选项：例如可以禁用公共子表达式消除（CSE），也可以控制向量化（vectorization）与循环展开（unrolling）的相关行为。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">#</th>
+<th style="text-align:left">类别</th>
+<th style="text-align:left">Pass</th>
+<th style="text-align:left">作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">1</td>
+<td style="text-align:left">TIRx 降级</td>
+<td style="text-align:left"><code>LowerTIRx</code></td>
+<td style="text-align:left">核心降级步骤——详见下文「<code>LowerTIRx</code> 内部实现」一节</td>
+</tr>
+<tr>
+<td style="text-align:center">2</td>
+<td style="text-align:left">TIR 规范化</td>
+<td style="text-align:left"><code>UnifyThreadBinding</code></td>
+<td style="text-align:left">合并等价的线程轴绑定，使每个 <code>threadIdx</code> / <code>blockIdx</code> 轴只声明一次</td>
+</tr>
+<tr>
+<td style="text-align:center">3</td>
+<td style="text-align:left">TIR 规范化</td>
+<td style="text-align:left"><code>StmtSimplify</code></td>
+<td style="text-align:left">化简 IR 中的算术表达式</td>
+</tr>
+<tr>
+<td style="text-align:center">4</td>
+<td style="text-align:left">TIR 规范化</td>
+<td style="text-align:left"><code>LowerTIRxOpaque</code></td>
+<td style="text-align:left">转换线程绑定循环、消除未加注解的单位循环（unit loop），并规范化循环 pragma</td>
+</tr>
+<tr>
+<td style="text-align:center">5</td>
+<td style="text-align:left">TIR 规范化</td>
+<td style="text-align:left"><code>FlattenBuffer</code></td>
+<td style="text-align:left">将剩余的多维 TIR <code>BufferLoad</code> / <code>BufferStore</code> 访问展平为一维访问</td>
+</tr>
+<tr>
+<td style="text-align:center">6</td>
+<td style="text-align:left">计算合法化</td>
+<td style="text-align:left"><code>BF16ComputeLegalize</code></td>
+<td style="text-align:left">当目标硬件缺乏原生 <code>bfloat16</code> 计算能力时，将运算提升为 <code>float32</code> 并改写为合法形式</td>
+</tr>
+<tr>
+<td style="text-align:center">7</td>
+<td style="text-align:left">TIR 规范化</td>
+<td style="text-align:left"><code>NarrowDataType(32)</code></td>
+<td style="text-align:left">在可证明安全的前提下，将索引表达式与循环变量窄化为 32 位</td>
+</tr>
+<tr>
+<td style="text-align:center">8</td>
+<td style="text-align:left">循环降级</td>
+<td style="text-align:left"><code>VectorizeLoop</code></td>
+<td style="text-align:left">将 <code>T.vectorized</code> 循环降级为向量运算；当设置了 <code>tir.disable_vectorize</code> 时，改为将这些循环标量化</td>
+</tr>
+<tr>
+<td style="text-align:center">9</td>
+<td style="text-align:left">循环降级</td>
+<td style="text-align:left"><code>UnrollLoop</code></td>
+<td style="text-align:left">展开标记了 <code>T.unroll</code> 的循环；普通定长循环仅在相应配置或 pragma 启用时才自动展开</td>
+</tr>
+<tr>
+<td style="text-align:center">10</td>
+<td style="text-align:left">TIR 规范化</td>
+<td style="text-align:left"><code>StmtSimplify</code></td>
+<td style="text-align:left">在向量化与循环展开暴露出更多常量后，再次执行表达式化简</td>
+</tr>
+<tr>
+<td style="text-align:center">11</td>
+<td style="text-align:left">TIR 规范化</td>
+<td style="text-align:left"><code>CommonSubexprElim</code></td>
+<td style="text-align:left">将重复出现的子表达式提升到临时变量中（若设置了 <code>tir.disable_cse_tir</code> 则跳过）</td>
+</tr>
+<tr>
+<td style="text-align:center">12</td>
+<td style="text-align:left">计算合法化</td>
+<td style="text-align:left"><code>FP8ComputeLegalize</code></td>
+<td style="text-align:left">当目标硬件缺乏原生 <code>float8</code> 计算能力时，将运算提升为受支持的数据类型（默认为 <code>float32</code>）</td>
+</tr>
+<tr>
+<td style="text-align:center">13</td>
+<td style="text-align:left">校验与 ABI</td>
+<td style="text-align:left"><code>VerifyMemory</code></td>
+<td style="text-align:left">确保宿主机端代码不会直接解引用设备端内存</td>
+</tr>
+<tr>
+<td style="text-align:center">14</td>
+<td style="text-align:left">校验与 ABI</td>
+<td style="text-align:left"><code>AnnotateEntryFunc</code></td>
+<td style="text-align:left">将唯一函数，或多函数模块中唯一对外可见的 <code>PrimFunc</code>，标记为入口函数</td>
+</tr>
+<tr>
+<td style="text-align:center">15</td>
+<td style="text-align:left">校验与 ABI</td>
+<td style="text-align:left"><code>SplitHostDevice</code></td>
+<td style="text-align:left">识别设备端区域、拆分宿主机与设备端 <code>PrimFunc</code>，并将宿主机到设备端的调用降级为 Kernel 启动 ABI</td>
+</tr>
+<tr>
+<td style="text-align:center">16</td>
+<td style="text-align:left">校验与 ABI</td>
+<td style="text-align:left"><code>LowerIket</code></td>
+<td style="text-align:left">在常规构建中移除 NVIDIA IKET 注解，或在启用 IKET 时将其降级以用于追踪（tracing）</td>
+</tr>
+<tr>
+<td style="text-align:center">17</td>
+<td style="text-align:left">校验与 ABI</td>
+<td style="text-align:left"><code>MakePackedAPI</code></td>
+<td style="text-align:left">将宿主机函数改写为 TVM 运行时使用的打包函数（packed-function）ABI</td>
+</tr>
+<tr>
+<td style="text-align:center">18</td>
+<td style="text-align:left">存储合法化</td>
+<td style="text-align:left"><code>FP8StorageLegalize</code></td>
+<td style="text-align:left">当目标硬件缺乏原生 <code>float8</code> 存储支持时，使用 <code>uint8</code> 容器进行存储</td>
+</tr>
+<tr>
+<td style="text-align:center">19</td>
+<td style="text-align:left">存储合法化</td>
+<td style="text-align:left"><code>BF16StorageLegalize</code></td>
+<td style="text-align:left">当目标硬件缺乏原生 <code>bfloat16</code> 存储支持时，使用 <code>uint16</code> 容器进行存储</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="host-端与-device-端的终结化">Host 端与 Device 端的终结化</h3>
+<p>上述 19 个步骤构成了 <code>tirx_pipeline</code>。在该模块级管线执行完毕后，<code>tvm.compile</code> 会针对不同类型的函数分别运行不同的终结化序列：</p>
+<ul>
+<li><strong>host</strong>：<code>LowerTVMBuiltin</code>（降级 <code>tvm_*</code> 内建函数）、<code>LowerIntrin</code>（降级目标特定的内联原语 / intrinsics）</li>
+<li><strong>device</strong>：<code>LowerWarpMemory</code>（将 warp 作用域的缓冲区降级为 shuffle 指令）、<code>StmtSimplify</code>、<code>LowerIntrin</code></li>
+</ul>
+<h3 id="lowertirx-内部实现"><code>LowerTIRx</code> 内部实现</h3>
+<p><code>LowerTIRx</code> 承担两项核心职责：为分块级（tile-level）操作选择具体实现，以及将逻辑数据布局转换为物理内存索引。其核心变换由以下两个顺序执行的 Pass 组成，定义在 Apache TVM 的 <a href="https://github.com/apache/tvm/blob/v0.26.0/src/tirx/transform/lower_tirx.cc"><code>src/tirx/transform/lower_tirx.cc</code></a> 中：</p>
+<pre><code class="hljs language-text">LowerTIRx = Sequential([ TilePrimitiveDispatch, LowerTIRxCleanup ])
+</code></pre>
+<ul>
+<li><strong><code>TilePrimitiveDispatch</code></strong>：为分块操作选择具体实现。TIRx 将 <code>copy</code>、<code>gemm</code>、<code>reduction</code> 等操作表示为 <code>TilePrimitiveCall</code> 节点；该 Pass 为每个节点选定对应的后端实现。同时，它还会将 <code>T.cta_id</code> 和 <code>T.thread_id</code> 等抽象的执行作用域标识符转换为 Kernel 启动参数与线程绑定。</li>
+<li><strong><code>LowerTIRxCleanup</code></strong>：将逻辑坐标映射为物理索引。它将受支持的逻辑布局（logical layout）应用到缓冲区访问上，从而让后续 Pass 可以直接基于具体的索引表达式进行变换与优化。</li>
+</ul>
+<p>经过 <code>LowerTIRx</code> 之后，分块操作已被替换为选定的具体实现，逻辑布局已转化为物理索引，<code>T.cta_id</code> 与 <code>T.thread_id</code> 等抽象标识符也已变为线程绑定。此时 IR 中仍可能保留线程绑定循环以及 TIRx 特有的循环注解；<code>LowerTIRxOpaque</code> 会先对这些结构进行规范化，随后再由 <code>tirx.transform.FlattenBuffer</code> 展平普通的 TIR 缓冲区访问。</p>
+<h3 id="将简单-kernel-编译为-cuda">将简单 Kernel 编译为 CUDA</h3>
+<p>下面的 <code>scale</code> Kernel 演示了两项关键变换：<code>T.cta_id</code> 与 <code>T.thread_id</code> 如何转变为具体的线程标识符，以及单个 TIRx 函数如何被拆分为 CPU 端启动器与 GPU Kernel。该 Kernel 使用 4 个 CUDA 线程块（CTA）、每个 CTA 包含 256 个线程，共处理 1,024 个元素。</p>
+<p><strong>1. TIRx 源码使用抽象线程标识符。</strong></p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> tvm
+<span class="hljs-keyword">from</span> tvm.script <span class="hljs-keyword">import</span> tirx <span class="hljs-keyword">as</span> T
+
+<span class="hljs-meta">@T.prim_func</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">scale</span>(<span class="hljs-params">A_ptr: T.handle, B_ptr: T.handle</span>):
+    A = T.match_buffer(A_ptr, (<span class="hljs-number">1024</span>,), <span class="hljs-string">&quot;float32&quot;</span>)
+    B = T.match_buffer(B_ptr, (<span class="hljs-number">1024</span>,), <span class="hljs-string">&quot;float32&quot;</span>)
+    T.device_entry()
+    bx = T.cta_id([<span class="hljs-number">4</span>])
+    tx = T.thread_id([<span class="hljs-number">256</span>])
+    B[bx * <span class="hljs-number">256</span> + tx] = A[bx * <span class="hljs-number">256</span> + tx] * T.float32(<span class="hljs-number">2.0</span>)
+</code></pre>
+<p><code>T.device_entry()</code> 用于标记进入 GPU 代码的入口。<code>LowerTIRx</code> 依据该标记建立对应的线程绑定；随后的 <code>SplitHostDevice</code> Pass 会将由此形成的设备端区域提取为一个独立的 Kernel。<code>T.cta_id([4])</code> 指定沿 x 维度启动 4 个 CTA，<code>T.thread_id([256])</code> 指定每个 CTA 包含 256 个线程。在这个阶段，<code>bx</code> 和 <code>tx</code> 仍然是抽象的 TIRx 标识符。</p>
+<p><strong>2. <code>LowerTIRx</code> 将抽象标识符降级为 TIR 线程绑定。</strong> 它将 <code>bx</code> 绑定到 <code>blockIdx.x</code>，并将 <code>tx</code> 绑定到 <code>threadIdx.x</code>。省略缓冲区声明后，其核心计算等价于：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">with</span> T.launch_thread(<span class="hljs-string">&quot;blockIdx.x&quot;</span>, <span class="hljs-number">4</span>) <span class="hljs-keyword">as</span> bx:
+    tx = T.launch_thread(<span class="hljs-string">&quot;threadIdx.x&quot;</span>, <span class="hljs-number">256</span>)
+    B[bx * <span class="hljs-number">256</span> + tx] = A[bx * <span class="hljs-number">256</span> + tx] * T.float32(<span class="hljs-number">2.0</span>)
+</code></pre>
+<p>这仍然是 TIR，而不是 CUDA 源码。上面的代码片段仅保留了关键的映射关系；下一节将演示如何打印完整的编译器输出。</p>
+<p><strong>3. 后续 Pass 拆分 Host/Device 代码并生成 CUDA。</strong> 编译器最初接收的是单个 TIRx 函数。在 <code>LowerTIRx</code> 建立线程绑定与设备端区域后，<code>SplitHostDevice</code> 会生成两个 TIR 函数（<code>PrimFunc</code>）：</p>
+<pre><code class="hljs language-text">host launcher (generated from scale)
+  `-- launch scale_kernel with gridDim.x = 4 and blockDim.x = 256
+
+device scale_kernel
+  `-- each GPU thread multiplies one input element by 2
+</code></pre>
+<p>宿主机函数保留 Kernel 启动逻辑，而设备端函数保留逐元素计算逻辑。随后，<code>MakePackedAPI</code> 将宿主机函数适配为 TVM 运行时使用的统一调用约定。设备端函数则进入 CUDA 后端，最终生成等价于如下形式的 CUDA 代码：</p>
+<pre><code class="hljs">__global__ void scale_kernel(float* A, float* B) {
+    int i = blockIdx.x * 256 + threadIdx.x;
+    B[i] = A[i] * 2.0f;
+}
+</code></pre>
+<p>简言之，TIRx 负责描述线程组织与计算逻辑，<code>LowerTIRx</code> 将抽象标识符转化为 TIR 线程绑定，<code>SplitHostDevice</code> 将 CPU 端启动逻辑与 GPU 端计算分离，最终由 CUDA 后端发射出 CUDA 源码。</p>
+<p>此处无需边界检查，因为 <code>4 * 256</code> 恰好等于 1,024。对于任意一般长度 <code>N</code>，应当使用向上取整除法确定 CTA 数量，并在 Kernel 主体中用 <code>i &lt; N</code> 进行边界保护。</p>
+<h3 id="检查中间-ir-与生成的代码">检查中间 IR 与生成的代码</h3>
+<p>要检查中间阶段的 IR，只需运行前几个 Pass 并在管线其余部分之前停下即可。下面的代码先将 <code>scale</code> 以全局名称 <code>main</code> 放入一个 <code>IRModule</code> 中。CUDA 目标选择了 GPU 后端，而 <code>with_host(&quot;llvm&quot;)</code> 则为 CPU 端启动器选择了 LLVM 后端。<code>BindTarget</code> 将这两项选择附加到模块上，随后我们仅运行 <code>LowerTIRx</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> tvm.tirx <span class="hljs-keyword">import</span> transform <span class="hljs-keyword">as</span> TT
+
+target = tvm.target.Target(<span class="hljs-string">&quot;cuda&quot;</span>).with_host(<span class="hljs-string">&quot;llvm&quot;</span>)
+mod = tvm.IRModule({<span class="hljs-string">&quot;main&quot;</span>: scale})
+mod = TT.BindTarget(target)(mod)
+mod = TT.LowerTIRx()(mod)         <span class="hljs-comment"># run LowerTIRx to lower abstract thread IDs</span>
+<span class="hljs-built_in">print</span>(mod.script())               <span class="hljs-comment"># inspect the IR after LowerTIRx</span>
+</code></pre>
+<p>输出结果中应当包含针对 <code>blockIdx.x</code> 与 <code>threadIdx.x</code> 的线程绑定，而原先的 <code>T.cta_id</code> 与 <code>T.thread_id</code> 调用则应已消失。</p>
+<p>要检查最终生成的 CUDA 代码，只需运行完整的编译管线即可。在本示例中，宿主机模块恰好导入了一个设备端模块，因此 <code>imports[0]</code> 就是生成的 CUDA 模块，调用 <code>inspect_source()</code> 即可返回其源码：</p>
+<pre><code class="hljs language-python">exe = tvm.<span class="hljs-built_in">compile</span>(tvm.IRModule({<span class="hljs-string">&quot;main&quot;</span>: scale}), target=target, tir_pipeline=<span class="hljs-string">&quot;tirx&quot;</span>)
+cuda_mod = exe.mod.imports[<span class="hljs-number">0</span>]
+<span class="hljs-built_in">print</span>(cuda_mod.inspect_source())
+</code></pre>
+<p>生成的代码中应当包含 <code>blockIdx.x</code>、<code>threadIdx.x</code>，以及将每个输入元素乘以 2 的逐元素乘法操作。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../appendix-tirx-reference/"><span class="pager-dir">← 上一章 (App C)</span><span class="pager-title">附录 C：TIRx 语言参考</span></a>
+        <div></div>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#tirx-lowering-管线">TIRx Lowering 管线</a></li><li class="toc-h3"><a href="#整体编译路径">整体编译路径</a></li><li class="toc-h3"><a href="#tirxpipeline-内部的-pass-执行顺序">tirx_pipeline 内部的 Pass 执行顺序</a></li><li class="toc-h3"><a href="#host-端与-device-端的终结化">Host 端与 Device 端的终结化</a></li><li class="toc-h3"><a href="#lowertirx-内部实现">LowerTIRx 内部实现</a></li><li class="toc-h3"><a href="#将简单-kernel-编译为-cuda">将简单 Kernel 编译为 CUDA</a></li><li class="toc-h3"><a href="#检查中间-ir-与生成的代码">检查中间 IR 与生成的代码</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

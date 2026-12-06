@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Modern GPU Programming for MLSys（中文双版本） · 交互精学版 · Modern GPU Programming</title>
+  <meta name="description" content="MLC 2026 前沿教材：面向 NVIDIA Blackwell、TIRx、2-CTA SOTA GEMM 与 FlashAttention-4" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="./index.html">Modern GPU (MLC 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./index.html" class="active">交互精学版</a>
+        <a href="../index.html" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link active" href="./index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="./background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="./performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="./data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="./layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="./tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="./tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="./tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="./async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="./clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="./intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="./tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="./gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="./gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="./gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="./flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="./appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="./appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="./appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="./appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 0 · 交互精学版</div>
+        <h1 class="chapter-title">Modern GPU Programming for MLSys（中文双版本）</h1>
+        <p class="chapter-subtitle">MLC 2026 前沿教材：面向 NVIDIA Blackwell、TIRx、2-CTA SOTA GEMM 与 FlashAttention-4</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../index.html">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>现代人工智能系统的端到端训练与推理速度，正越来越集中地由极少数核心 GPU Kernel 所决定——包括<strong>注意力机制（Attention）</strong>、<strong>大语言模型（LLM）的预填充（Prefill）与解码（Decode）</strong>、<strong>低精度块缩放矩阵乘法（Low-precision Block-scaled GEMM）</strong>、<strong>融合混合专家层（Fused MoE）</strong>以及各类大型算子融合实现。在 NVIDIA Blackwell 这类新一代 GPU 架构上，仅靠零散的“调优技巧”已无法逼近硬件峰值：新的片上存储层级、全异步数据搬运引擎与专用矩阵计算单元，要求工程师必须同时建立<strong>硬件执行模型直觉</strong>与<strong>从基础分块演进至 SOTA 的系统化设计方法</strong>。</p>
+<p>本书源自卡内基梅隆大学（CMU）<a href="https://mlsyscourse.org/">Machine Learning Systems</a> 系列课程，以 <strong>NVIDIA Blackwell</strong> 为核心目标硬件，以 <strong>GEMM</strong> 与 <strong>FlashAttention-4</strong> 为贯穿全书的两大实战主线，并全部基于显式表达硬件语义的 <strong>TIRx Python DSL</strong> 构建可直接运行与验证的真实 Kernel。本书开源发布于 <a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys">GitHub 仓库</a>，欢迎提交勘误、示例与贡献。</p>
+<div data-widget="gpu-roadmap"></div>
+<h2 id="现代-gpu-优化的三大支柱与-blackwell-片上数据通路">现代 GPU 优化的三大支柱与 Blackwell 片上数据通路</h2>
+<p>从 Volta/Ampere 的 SIMT 线程协同计算，演进到 Hopper/Blackwell 的<strong>全异步、硬件解耦、多角色分工</strong>架构，几乎所有 SOTA Kernel 优化都可以归结为三大底层机制的协同设计：<strong>数据布局（Data Layout）</strong>、<strong>异步数据搬运（Asynchronous Data Movement）</strong>与<strong>异步协同（Asynchronous Coordination）</strong>。</p>
+<p>在 Blackwell SM（以及 2-CTA Cluster）中，这三大支柱精确对应于数据从 HBM 流向 Tensor Core、再经由片上 TMEM 写回全局内存的每一级硅片通路：</p>
+<pre><code class="hljs language-text">                       [ CLC 硬件动态调度器 (Ch 9) ]
+                         动态派发 Tile，消除 Tail Wave
+                                     │
+                                     ▼
+┌──────────┐   TMA 异步多维搬运    ┌───────────────────────────┐
+│  HBM3e   │ ───────────────────▶ │  Shared Memory (SMEM)     │
+│ 全局内存  │   (Ch 5: TensorMap   │  Ch 3-4: XOR Swizzle 布局  │
+│          │    + 2-CTA Multicast │  消除 32-Bank 冲突，匹配    │
+└──────────┘    零寄存器地址计算)   │  Tensor Core 描述符格式     │
+      ▲                           └─────────────┬─────────────┘
+      │                                         │  SMEM Descriptor 读取
+      │ Epilogue 异步回写                        ▼
+      │ (TMA Store / 缩放)         ┌───────────────────────────┐
+┌─────┴────────────────────┐      │ tcgen05 UMMA Tensor Core  │
+│  TMEM (256 KB / SM)      │ ◀─── │ (Ch 6: 单线程异步发射，     │
+│  Ch 7: Blackwell 专属     │ 累加 │  支持 FP16/BF16/FP8/FP4   │
+│  累加器存储，解放 RF 压力  │      │  及 2-CTA 跨 SM 协同计算)  │
+└──────────────────────────┘      └───────────────────────────┘
+              ▲                                 ▲
+              └─────── mbarrier 异步屏障 ────────┘
+                (Ch 8: Phase 翻转 + Expected Bytes
+                 连接 Producer / MMA / Epilogue 角色)
+</code></pre>
+<div class="callout"><p><strong>核心架构直觉：为什么“技巧清单”在 Blackwell 上失效？</strong></p>
+<p>在传统 GPU 编程中，所有 Warp 执行同构代码，通过 <code>ldmatrix</code> 将数据搬入寄存器再同步调用 MMA，累加器也驻留在 256 KB 寄存器文件（RF）中。但在 Blackwell 上：</p>
+<ol>
+<li><strong>搬运与计算彻底异步解耦</strong>：TMA 单元只需单线程提交描述即可完成多维张量拷贝与 Swizzle 排布；<code>tcgen05</code> UMMA 同样只需单线程发射即可异步驱动整颗 SM（甚至 2-CTA Cluster）的 Tensor Core。</li>
+<li><strong>累加器移出寄存器文件</strong>：专用 <strong>TMEM（Tensor Memory）</strong> 接管了大尺寸 MMA 的中间累加结果，彻底解除“大 Tile 必然导致寄存器溢出（Register Spilling）”的传统死锁。</li>
+<li><strong>控制流转向多角色流水线</strong>：单个 CTA 内的不同 Warp 分化为 <strong>TMA Producer、UMMA Consumer、Softmax/Epilogue</strong> 等专业角色，依靠 <code>mbarrier</code> 的 Phase 翻转状态机实现零空转重叠执行。</li>
+</ol>
+</div>
+<h2 id="全书知识体系blackwell-硬件与-kernel-优化架构全景图">全书知识体系：Blackwell 硬件与 Kernel 优化架构全景图</h2>
+<p>全书严格遵循 <strong>硬件原语（Part I）→ 编程语言抽象（Part II）→ 单算子极限优化（Part III）→ 复杂融合算子实战（Part IV）→ 工程闭环工具链（附录 A–D）</strong> 的五段式递进结构。下表展示了各部分之间的硬件依赖与演进脉络：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">全书阶段</th>
+<th style="text-align:left">包含章节</th>
+<th style="text-align:left">核心硬件机制 / 编程原语</th>
+<th style="text-align:left">解决的关键性能与工程瓶颈</th>
+<th style="text-align:left">在完整 Kernel 演进链中的作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Part I：理解现代 GPU</strong></td>
+<td style="text-align:left"><a href="./background/">Ch 1</a> – <a href="./clc/">Ch 9</a></td>
+<td style="text-align:left">层级执行模型（Grid/Cluster/CTA/Warp/Thread）、Roofline 模型、Layout/Swizzle 代数、跨代布局演进、<strong>TMA</strong>、<strong>tcgen05 UMMA</strong>、<strong>TMEM</strong>、<strong>mbarrier</strong>、<strong>CLC</strong></td>
+<td style="text-align:left">访存非合并、SMEM 32-Bank 冲突、计算/访存延迟无法隐藏、RF 容量瓶颈、全局同步开销、Wave 尾部负载不均</td>
+<td style="text-align:left">建立 Blackwell 全栈硬件心智模型，拆解后续所有 SOTA Kernel 依赖的硅片级原语</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Part II：TIRx 编程模型</strong></td>
+<td style="text-align:left"><a href="./intro-tirx/">Ch 10</a> – <a href="./tirx-layout-api/">Ch 11</a></td>
+<td style="text-align:left">TIRx Python DSL、显式内存作用域（Global/Shared/TMEM/Local）、硬件 Intrinsic 映射、CuTe 风格 <strong>Layout API</strong>（组合/补集/分块/Swizzle 代码生成）</td>
+<td style="text-align:left">传统手写 CUDA/PTX 样板代码冗长且易错；高层黑盒 DSL 又掩盖同步、内存布局与寄存器预算细节</td>
+<td style="text-align:left">提供全书统一的可执行编程载体：既保持底层硬件控制权完全显式，又能在编译期自动完成复杂布局代数推导</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Part III：GEMM 从分块到 SOTA</strong></td>
+<td style="text-align:left"><a href="./gemm-basics/">Ch 12</a> – <a href="./gemm-advanced/">Ch 14</a></td>
+<td style="text-align:left">基础分块 + UMMA 累加 → TMA 多阶段环形流水线（<code>mbarrier</code>）→ 持久调度（CLC）+ <strong>Warp 专业化</strong> + 动态寄存器重分配 + <strong>2-CTA Cluster</strong> 协同</td>
+<td style="text-align:left">逐步消除主循环气泡（Pipeline Stall）、提高 L2/SMEM 复用率、压榨 Tensor Core 利用率至硬件 Roofline 屋顶</td>
+<td style="text-align:left">以最经典的单 MMA 计算密集型算子为载体，完整演示从朴素分块 Kernel 进化至接近理论峰值 SOTA GEMM 的每一步</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Part IV：FlashAttention-4</strong></td>
+<td style="text-align:left"><a href="./flash-attention/">Ch 15</a></td>
+<td style="text-align:left">双 MMA 耦合流水（$Q K^\top$ 与 $P V$）、<strong>Online Softmax</strong> 重缩放与指数隐藏、TMEM 中间驻留、<strong>因果掩码（Causal Masking）</strong>、<strong>GQA</strong> 分组复用</td>
+<td style="text-align:left">注意力机制中非线性 Softmax 与两次矩阵乘法相互串行阻塞、HBM 读写带宽瓶颈、不规则因果掩码导致的负载倾斜</td>
+<td style="text-align:left">将 Part III 的全部 Blackwell 异步流水线技术拓展至多阶段复杂融合算子，实现端到端高性能 Attention</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>附录 A–D：工程剖析与编译器参考</strong></td>
+<td style="text-align:left"><a href="./appendix-benchmarking/">App A</a> – <a href="./appendix-compiler-internals/">App D</a></td>
+<td style="text-align:left"><strong>App A</strong>：锁频/L2 Flush/CUDA Events/Nsight Compute 剖析；<strong>App B</strong>：Compute Sanitizer/PTX-SASS 与死锁排障；<strong>App C</strong>：TIRx CUDA 语言参考；<strong>App D</strong>：TIRx 编译器与 Lowering 管线</td>
+<td style="text-align:left">基准测试噪声失真、异步 <code>mbarrier</code> 死锁与竞态难以复现、语法/原语查阅、理解 DSL 到 PTX/CUDA 的底层降级链路</td>
+<td style="text-align:left">补齐从“写出能跑的 Kernel”到“科学评测、精准定位死锁、透彻掌握编译器 Lowering 机制”的工程闭环</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="为什么全书使用-tirx-python-dsl">为什么全书使用 TIRx Python DSL？</h2>
+<p>学习现代 GPU 编程面临一个经典的“抽象困境”：</p>
+<ul>
+<li>如果完全使用底层 <strong>PTX / 手写 CUDA C++</strong>，大量精力会被耗费在繁琐的描述符构造、模板元编程和地址索引样板代码上，掩盖算法与流水线结构本身；</li>
+<li>如果使用过度封装的高层自动调度框架，控制流、共享内存 Swizzle 布局、TMA 传输字节计数与 <code>mbarrier</code> 同步位置都会被黑盒隐藏，读者无法推理真正的硬件执行时序。</li>
+</ul>
+<p><strong>TIRx</strong> 在这两者之间取得了精确平衡：</p>
+<ol>
+<li><strong>硬件决策显式化</strong>：内存层级分配（SMEM / TMEM）、TMA 拷贝、UMMA 发射、<code>mbarrier</code> 到达与等待以及 Warp 分支都清晰地写在 Python 代码中，所见即硬件所执行；</li>
+<li><strong>编译期布局代数支持</strong>：配合第 11 章的 Layout API，复杂的多维张量切片与 XOR Swizzle 映射可以在编译期静态化简为极简位运算，既不牺牲性能，又免去手工推导偏移的出错风险；</li>
+<li><strong>真实可运行与可剖析</strong>：全书所有代码片段都不是伪代码，而是可直接编译到真实 GPU 上运行、校验数值正确性，并接入附录 A 的 Nsight Compute 工作流进行逐指令剖析的完整 Kernel。</li>
+</ol>
+<h2 id="核心架构自测与深度思考">核心架构自测与深度思考</h2>
+<p>在正式进入第一部分之前，可以通过下面两道架构级思考题，提前锚定贯穿全书的核心设计权衡：</p>
+<details class="problem-details"><summary>深度思考 1：为什么 Blackwell 要引入专用 TMEM 并改用单线程发射的 tcgen05 UMMA？</summary><div class="details-body"><p>对比过去三代 NVIDIA 架构的 Tensor Core 执行方式，可以清晰看出寄存器文件（RF）与控制流开销的演进压力：</p>
+<ol>
+<li><strong>Ampere（SM80 <code>mma.sync</code>）</strong>：一个 Warp（32 线程）同步协同执行 MMA，操作数 $A, B$ 与累加器 $C/D$ 全部存放在每个线程的通用寄存器中。随着 MMA Tile 增大，累加器迅速吞噬 256 KB 寄存器文件，限制活跃 Warp 数与延迟隐藏能力。</li>
+<li><strong>Hopper（SM90 <code>wgmma.mma_async</code>）</strong>：引入 Warpgroup（4 个 Warp / 128 线程）异步发射，操作数 $A, B$ 可直接从 SMEM 喂给 Tensor Core，但<strong>累加器 $D$ 仍然留在 128 个线程的寄存器文件中</strong>。这导致消费端 Warpgroup 必须独占大量寄存器，即使引入了 <code>setmaxnreg</code> 动态调配寄存器，单个大型 Tile（如 $128 \times 256$ FP32 累加）仍需消耗：
+\[128 \times 256 \times 4\text{ bytes} = 131{,}072\text{ bytes} = 128\text{ KB}\]
+仅累加器一项就占去了整颗 SM 一半的寄存器文件容量。</li>
+<li><strong>Blackwell（SM100 <code>tcgen05</code> UMMA + TMEM）</strong>：
+<ul>
+<li><strong>存储解耦</strong>：在 SM 内新增 <strong>256 KB 专用 TMEM（Tensor Memory）</strong> 存放累加器与中间矩阵结果，完全释放通用寄存器文件给控制流、地址计算与 Softmax 标量/向量运算；</li>
+<li><strong>发射解耦</strong>：UMMA 改为<strong>单线程（Single-thread）异步发射</strong>，不再需要 128 个线程同步参与指令发射，极大降低了 Warp 专业化中 MMA Consumer 的线程与寄存器占用，并自然扩展到 <strong>2-CTA Cluster</strong> 跨 SM 协同计算更大 Tile（如 $256 \times 256$）。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>深度思考 2：从 Part III（GEMM）到 Part IV（FlashAttention-4），流水线设计发生了什么本质变化？</summary><div class="details-body"><p>尽管 FlashAttention-4 直接复用了 Part III 中 GEMM 的全部 Blackwell 原语（TMA、UMMA、TMEM、<code>mbarrier</code>、Warp 专业化），但两者在数据流依赖上存在本质跃迁：</p>
+<ol>
+<li><strong>GEMM（单 MMA 线性归约）</strong>：主循环沿 $K$ 维度做纯粹的线性累加 $C = \sum_{k} A_k B_k$。只要把 $A_k, B_k$ 的 TMA 加载与 UMMA 计算放进多级环形缓冲区，Tensor Core 就可以近乎无阻塞地持续满载，Epilogue 仅在 $K$ 循环结束后执行一次。</li>
+<li><strong>FlashAttention-4（双 MMA + 非线性在线耦合）</strong>：每个 KV 块都需要完成三步强依赖计算：
+\[S^{(j)} = Q (K^{(j)})^\top \;\xrightarrow{\text{Online Softmax}}\; P^{(j)} = \exp\!\big(S^{(j)} - m^{(j)}\big) \;\xrightarrow{\text{MMA 2}}\; O^{(j)} = \operatorname{diag}\!\big(e^{m^{(j-1)} - m^{(j)}}\big) O^{(j-1)} + P^{(j)} V^{(j)}\]
+<ul>
+<li><strong>计算单元异构瓶颈</strong>：$S^{(j)}$ 和 $O^{(j)}$ 跑在极高吞吐的 Tensor Core 上，而 $\exp(\cdot)$ 跑在吞吐相对有限的 SFU（Special Function Unit / MUFU）上；如果不把第 $j$ 块的 Softmax 指数计算与第 $j+1$ 块的 $QK^\top$ 及第 $j-1$ 块的 $PV$ 在多角色 Warp 间精细错峰重叠，SFU 就会成为新的屋顶瓶颈。</li>
+<li><strong>数据依赖与负载不均衡</strong>：行最大值 $m^{(j)}$ 更新需要实时重缩放（Rescaling）TMEM 中的累加输出 $O$；同时因果掩码（Causal Masking）使不同 Query 块的有效 KV 长度差异巨大，必须结合 GQA 头共享与动态调度策略防止 SM 空转。</li>
+</ul>
+</li>
+</ol>
+<p>因此，Part III 解决的是<strong>“单计算主干如何跑到硬件极限”</strong>，而 Part IV 解决的是<strong>“异构多阶段融合流水线如何实现零气泡协同”</strong>。</p>
+</div></details>
+<div class="callout"><p><strong>推荐阅读路径</strong></p>
+<ul>
+<li><strong>系统化从零学习</strong>：按 Part I → Part II → Part III → Part IV 顺序精读，并在动手写 Part III 的第一个 GEMM 前，先浏览 <a href="./appendix-benchmarking/">附录 A</a> 搭建可复现计时与剖析环境。</li>
+<li><strong>已有 Ampere/Hopper CUDA 经验的读者</strong>：可快速浏览 Ch 1–Ch 3，重点精读 <strong>Ch 4（跨代布局）→ Ch 5–Ch 9（TMA / UMMA / TMEM / mbarrier / CLC）</strong>，随后直接借助 Ch 10–Ch 11 的 TIRx 抽象切入 Part III 与 Part IV 的 SOTA Kernel 演进。</li>
+<li><strong>遇到异步死锁或性能不及预期时</strong>：随时查阅 <a href="./appendix-debugging/">附录 B（异步排障）</a> 与 <a href="./appendix-compiler-internals/">附录 D（TIRx Lowering 内部）</a>，将 Python 层的同步语句与底层 PTX/SASS 指令逐一对照定位。</li>
+</ul>
+</div>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <div></div>
+        <a class="pager-card next" href="./background/"><span class="pager-dir">下一章 (Ch 1) →</span><span class="pager-title">GPU 硬件组织与执行模型</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#现代-gpu-优化的三大支柱与-blackwell-片上数据通路">现代 GPU 优化的三大支柱与 Blackwell 片上数据通路</a></li><li class="toc-h2"><a href="#全书知识体系blackwell-硬件与-kernel-优化架构全景图">全书知识体系：Blackwell 硬件与 Kernel 优化架构全景图</a></li><li class="toc-h2"><a href="#为什么全书使用-tirx-python-dsl">为什么全书使用 TIRx Python DSL？</a></li><li class="toc-h2"><a href="#核心架构自测与深度思考">核心架构自测与深度思考</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

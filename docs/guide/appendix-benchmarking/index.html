@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>附录 A：可复现 GPU Kernel 基准测试与 Nsight 剖析工作流 · 交互精学版 · Modern GPU Programming</title>
+  <meta name="description" content="锁频、L2 Flush、CUDA Events/CUPTI 精确计时与 Nsight Compute 指标诊断" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../appendix-benchmarking/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link active" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">App A · 交互精学版</div>
+        <h1 class="chapter-title">附录 A：可复现 GPU Kernel 基准测试与 Nsight 剖析工作流</h1>
+        <p class="chapter-subtitle">锁频、L2 Flush、CUDA Events/CUPTI 精确计时与 Nsight Compute 指标诊断</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../../appendix-benchmarking/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>GPU 核函数性能工程的核心纪律在于把两个本质不同的问题彻底拆开：<strong>算子实际跑得有多快</strong>（基准测量，Benchmarking）与<strong>时间究竟消耗在哪条硬件路径或等待链上</strong>（性能诊断，Profiling）。本精学指南系统梳理全栈性能观测体系，并重点展开<strong>时钟锁定与热漂移控制</strong>、<strong>L2 缓存冲刷机制</strong>、<strong>CUPTI 与 CUDA Events 计时方差根源</strong>，以及 <strong>Nsight Compute SOL / Stall 微架构诊断核查清单</strong>，帮助读者建立可复现、可证伪的定量优化闭环。</p>
+<h2 id="一观测栈全景测量与诊断的层次划分">一、观测栈全景：测量与诊断的层次划分</h2>
+<p>一次 Python 算子调用在底层可能触发多个 CUDA 核函数、隐式类型转换、显存拷贝与流同步。切忌混用“测延迟的工具”和“查瓶颈的工具”——性能分析器（Profiler）注入的采样、重放与缓存控制必然会扰动真实延迟。</p>
+<pre><code class="hljs language-text">观测层级                 代表工具                   时间尺度与粒度              核心职责
+────────────────────────────────────────────────────────────────────────────────────────────
+[L0 端到端调用层]  同步挂钟计时器 (perf_counter)   微秒~毫秒 / Python→GPU完成   测单次调用端到端延迟
+[L1 设备流计时层]  CUDA Events / bench(event)      微秒级 / GPU Stream区间      测无剖析开销的黄金基线
+[L2 核函数聚合层]  Proton (CUPTI Activity)         微秒级 / 跨调用核函数汇总    按累计耗时筛选最贵核函数
+[L3 系统时间线层]  Nsight Systems (nsys)           纳秒~毫秒 / CPU+多流时间线   查核间间隙、队列与重叠
+[L4 微架构反演层]  Nsight Compute (ncu)            单核重放 / SM硬件计数器      查SOL、占用率、发射与停顿
+[L5 核内角色层]    IKET (In-Kernel Event Tracing)  时钟周期级 / 单CTA内Warp角色 查Warp特化阶段等待与重叠
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>工具</th>
+<th>回答的核心工程问题</th>
+<th>是否适合做最终性能基准？</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CUDA 事件（CUDA events）</td>
+<td>在指定 GPU 流（stream）上，被测区间经过了多少设备时间？</td>
+<td><strong>适合</strong>（测量设备侧纯执行与流内间隙）</td>
+</tr>
+<tr>
+<td>同步挂钟计时器</td>
+<td>从发起主机端 Python 调用到全部 GPU 工作完成经过了多少挂钟时间？</td>
+<td><strong>适合</strong>（测量单次端到端调用延迟）</td>
+</tr>
+<tr>
+<td>Proton（Triton 内置）</td>
+<td>启动了哪些核函数、各自调用几次、谁的累计耗时最大？</td>
+<td>仅用于同报告内排序，不替代无剖析基线</td>
+</tr>
+<tr>
+<td>Nsight Systems (<code>nsys</code>)</td>
+<td>主机 API、多流并发、内存拷贝、核函数与通信如何排布与重叠？</td>
+<td>否（追踪会引入观测扰动）</td>
+</tr>
+<tr>
+<td>Nsight Compute (<code>ncu</code>)</td>
+<td>单个核函数在 SM 内部的资源占用、流水线利用率与停顿根因是什么？</td>
+<td><strong>绝对不适合</strong>（重放、刷缓存、串行化）</td>
+</tr>
+<tr>
+<td>IKET（可选）</td>
+<td>核函数内部各标记阶段何时执行，Warp 角色在哪里等待或重叠？</td>
+<td><strong>绝对不适合</strong>（核内插桩改变指令流）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="计时前的硬性前置正确性预检与边界契约">计时前的硬性前置：正确性预检与边界契约</h3>
+<p>性能对比只有在<strong>输出数值等价</strong>且<strong>工作边界完全一致</strong>的前提下才有意义：</p>
+<ol>
+<li><strong>高精度参考基准</strong>：在 CUDA 上验证低精度 GEMM（FP16/BF16）时，先设置 <code>torch.set_float32_matmul_precision(&quot;highest&quot;)</code>，阻止 PyTorch 内部将 FP32 矩阵乘降级为 TF32，随后计算 <code>torch.mm(a.float(), b.float()).to(actual.dtype)</code> 并通过 <code>torch.testing.assert_close(actual, expected, rtol=rtol, atol=atol)</code> 校验。其逐元素判定条件为：
+\[|\text{actual} - \text{expected}| \le \text{atol} + \text{rtol} \cdot |\text{expected}|\]
+其中 <code>1e-2</code> 只是起步参考（如 BF16 7-bit 尾数在大 $K$ 累加时往往需适当放宽至 <code>rtol=2e-2</code>），同一组实验必须锁定同一参考与容限。</li>
+<li><strong>原地（In-Place）状态重置不变式</strong>：若核函数会向输出累加或原地改写输入，每次正确性校验前必须恢复初始状态；在基准测试中，如果状态重置发生在计时函数内部，其开销即计入该算子边界。</li>
+<li><strong>三类计时边界的严格区分</strong>（以 <code>BF16 GEMM + ReLU</code> 为例）：
+<ul>
+<li><strong>单核 GPU 流边界</strong>：CUDA Events 仅包裹 <code>torch.mm</code> → 仅测 GEMM。</li>
+<li><strong>完整算子 GPU 流边界</strong>：CUDA Events 包裹完整 <code>run()</code> → 测 GEMM + ReLU + 核间流间隙。</li>
+<li><strong>端到端单次调用边界</strong>：<code>perf_counter()</code> + 前后 <code>torch.cuda.synchronize()</code> → 测 Python 调度 + CUDA Launch + GPU 执行 + 同步等待。</li>
+<li>矩阵分配、编译与预热默认位于以上边界之外；若关注首次调用冷启动，则须将 CUDA 初始化、JIT 编译与自动调优显式纳入边界并单独报告。</li>
+</ul>
+</li>
+</ol>
+<div class="callout"><p><strong>工程准则：严禁跨边界对比数字</strong><br>
+在同一实验报告中，若同时展示设备流时间与主机端到端时间，必须分别标注为<em>CUDA 事件 GPU 时间</em>与<em>单次调用端到端时间</em>。此外，CUDA 事件区间不仅包含核函数执行，还包含区间内所有的内存拷贝与流空闲气泡（stream idle gap），因此它并不必然等于 Profiler 报告的单核纯执行时长。</p>
+</div>
+<hr>
+<h2 id="二精准计时原语多流-dagpdl-与-cupti-vs-cuda-events-方差剖析">二、精准计时原语、多流 DAG、PDL 与 CUPTI vs CUDA Events 方差剖析</h2>
+<h3 id="1-三种基础计时范式对照">1. 三种基础计时范式对照</h3>
+<ul>
+<li><strong>手动背靠背批处理 CUDA Events（热缓存模式）</strong>：在预热 500 次并同步后，用一对 <code>torch.cuda.Event(enable_timing=True)</code> 包裹连续 <code>repeat=100</code> 次调用，取 <code>start.elapsed_time(end) / calls</code>，执行 <code>rounds=5</code> 轮并取中位数。这种模式反复读写同一组矩阵，属于<strong>热缓存（warm-cache）稳态吞吐</strong>评估。</li>
+<li><strong>TVM <code>tvm_tirx.testing.bench.bench(timer=&quot;event&quot;)</code>（冷 L2 独立采样模式）</strong>：以毫秒预算（如 <code>warmup=25</code>, <code>repeat=100</code>）经由短校准换算为调用次数；在<strong>每次被测调用的 <code>start</code> 事件之前</strong>向 GPU 写入一块 256 MiB 缓冲区以冲刷 L2 缓存，轮间引入 <code>cooldown_s=1.0</code> 冷却，最终输出 <code>impls</code>（五轮均值，单位 μs）与 <code>round_samples</code>（各轮样本）。注意 TIRx-kernels 的 <code>run_bench</code> 在非分布式模式下默认 <code>timer=&quot;proton&quot;</code>，测事件时间需显式传入 <code>timer=&quot;event&quot;</code>。</li>
+<li><strong>同步挂钟单次调用（端到端延迟模式）</strong>：每次采样前先 <code>torch.cuda.synchronize()</code> 排空历史队列，记录 <code>t0 = time.perf_counter()</code>，调用 <code>fn()</code> 后再次 <code>torch.cuda.synchronize()</code> 才停止计时。由于 CUDA 启动默认异步，缺少第二次同步测到的只是主机入队耗时。</li>
+</ul>
+<h3 id="2-多流-dag-与单流-pdl-计时拓扑">2. 多流 DAG 与单流 PDL 计时拓扑</h3>
+<p>当单个算子横跨多个 CUDA 流并发执行时，不能只在默认流上插桩，必须通过 GPU 侧的 <code>wait_event</code> 构造完整的分叉-汇合（Fork-Join）有向无环图，保证所有分支严格落在 <code>[start, end]</code> 之内，同时不阻塞 CPU 提交：</p>
+<pre><code class="hljs language-text">timing stream: start ────────────── wait(left_done, right_done) ── add ── end
+                 │                                                   ▲
+left stream:     └─► wait(start) ── sin ── left_done ────────────────┤
+                 │                                                   │
+right stream:    └─► wait(start) ── cos ── right_done ───────────────┘
+</code></pre>
+<p>在支持<strong>程序化依赖启动（Programmatic Dependent Launch，PDL）</strong>的自定义 CUDA / DSL 路径中，主核函数（primary）与次核函数（secondary）位于<strong>同一条流</strong>上，主核发出 <code>trigger</code> 后次核即可提前执行不依赖主核输出的前导准备（preamble），随后在 <code>wait</code> 处等待依赖就绪：</p>
+<pre><code class="hljs language-text">primary:   initial work ── trigger ── remaining work
+secondary:                     preamble ── wait ── dependent work
+</code></pre>
+<p>此时只需在主核之前记录 <code>start</code>、在次核之后记录 <code>end</code>，CUDA 事件即精确捕获整个重叠序列的端到端流耗时。需特别注意两个推论：</p>
+<ol>
+<li><strong>时长超加性</strong>：由于两核发生时间重叠，Profiler 报告的 $T_{\text{primary}} + T_{\text{secondary}}$ 可能<strong>大于</strong>完整操作的真实延迟，需通过 Nsight Systems 时间线核实重叠度。</li>
+<li><strong>串行化回退正确性</strong>：PDL 仅提供并发机会，运行时随时可能将两核串行执行；自定义实现必须在“重叠执行”与“严格串行”两种路径下均通过正确性测试。</li>
+</ol>
+<h3 id="3-深度剖析cupti-vs-cuda-events-计时方差从何而来">3. 深度剖析：CUPTI vs CUDA Events 计时方差从何而来？</h3>
+<p>在同一个 B200 $4096 \times 4096$ BF16 GEMM + ReLU 工作负载上，本章实测出现了四个彼此不同的时间数值，这并非测试出错，而是底层计时机制与实验边界差异的必然体现：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>测量来源</th>
+<th>底层机制</th>
+<th style="text-align:right">实测耗时（B200）</th>
+<th>包含的额外项 / 扰动源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>无剖析 CUDA Events（单次算子样本）</td>
+<td>流队列内插 GPU 时间戳命令</td>
+<td style="text-align:right">GEMM+ReLU 中位数 <strong>105.152 μs</strong>（区间 103.136 ~ 131.200 μs）</td>
+<td>含 GEMM + ReLU + 核间流间隙 + 主机提交抖动（尾延迟 131.2 μs）</td>
+</tr>
+<tr>
+<td>Proton（100 次均值，热缓存）</td>
+<td>CUPTI Activity GPU 硬件时间戳</td>
+<td style="text-align:right">GEMM <strong>87.00 μs</strong> + ReLU <strong>11.71 μs</strong> = <strong>98.71 μs</strong></td>
+<td>剔除流内提交气泡与主机延迟，纯核执行窗口，热 L2 稳态</td>
+</tr>
+<tr>
+<td>Nsight Systems（<code>--profile-once</code>）</td>
+<td>CUPTI Activity + CUDA API 追踪</td>
+<td style="text-align:right">GEMM <strong>92.608 μs</strong> + 间隙 <strong>0.224 μs</strong> + ReLU <strong>10.944 μs</strong> = <strong>103.776 μs</strong></td>
+<td>单次采样（非百次均值），追踪回调与系统状态引起轻微波动</td>
+</tr>
+<tr>
+<td>Nsight Compute（<code>--set basic</code>）</td>
+<td>硬件性能计数器 + 内核重放</td>
+<td style="text-align:right">GEMM <strong>95.30 μs</strong></td>
+<td><code>--cache-control all</code> 强制刷缓存 + 重放 + 锁频/串行化扰动</td>
+</tr>
+</tbody>
+</table></div>
+<p>从硬件实现角度看，<strong>CUDA Events 与 CUPTI 的核心方差来源有四类</strong>：</p>
+<ol>
+<li><strong>时间戳注入位置与流气泡（Stream Bubble）</strong>：CUDA Event 是一条排入硬件命令流（Pushbuffer / Command Stream）的信号记录指令，硬件分辨率通常在 ~0.5 μs 量级。若主机提交较慢，流在 <code>start.record()</code> 之后出现空闲等待，该空窗会被完整计入 <code>elapsed_time</code>；而 CUPTI Activity API（Proton / Nsight Systems 底层）直接读取 GPU 命令处理器在核函数实际派发（Kernel Start）与全部 CTA 退场（Kernel End）时锁存的纳秒级硬件时钟，完全剥离了流内空闲气泡。</li>
+<li><strong>批处理平摊 vs 单次样本抖动</strong>：连续提交 100 次调用再除以 100（背靠背批处理）能将 CUDA Event 自身的量化步长和首尾同步抖动缩小 $100\times$，且让 GPU 命令队列持续满载、消除主机喂料气泡；而单次样本（如 <code>--event-samples 20</code>）会忠实暴露偶发的主机 OS 抢占或驱动抖动（表现为 <code>max=131.200 us</code> 远高于 <code>median=105.152 us</code>）。</li>
+<li><strong>缓存冷热耦合</strong>：手动 Proton 会话与手动 CUDA Event 循环复用相同张量（热 L2）；而 <code>bench(timer=&quot;event&quot;)</code>、<code>bench(timer=&quot;proton&quot;)</code> 与 <code>ncu --cache-control all</code> 均主动破坏 L2 复用，使 DRAM 访存比例上升、单次耗时增加。</li>
+<li><strong>剖析器插桩与状态重置开销</strong>：CUPTI 缓冲区刷新、活动记录回传以及 NCU 多遍重放会改变设备热状态和内存控制器调度节奏，因此永远不能将 NCU 或 Nsight 报告中的 <code>Duration</code> 当作最终优化收益证据。</li>
+</ol>
+<hr>
+<h2 id="三基准实验可控性深度解析时钟锁定与-l2-缓存冲刷">三、基准实验可控性深度解析：时钟锁定与 L2 缓存冲刷</h2>
+<p>想要让微秒级（甚至亚微秒级）的核函数优化对比具有统计显著性，必须主动控制两大非确定性变量：<strong>GPU 时钟频率漂移</strong>与<strong>L2 缓存状态污染</strong>。</p>
+<h3 id="1-时钟锁定clock-locking与热功耗漂移控制">1. 时钟锁定（Clock Locking）与热功耗漂移控制</h3>
+<p>现代 GPU（如 H100/B200）默认运行在动态 Boost 策略下：核函数刚启动时芯片温度低、功耗裕量充足，核心频率会冲上最高 Boost 档位；持续密集执行几秒钟后，芯片触达 TDP 功耗墙或温度上限，驱动会自动下调 SM 时钟频率，导致后续 <code>rounds</code> 呈现系统性变慢（单调漂移）。</p>
+<p>工程上需区分<strong>基准测试期的系统级锁频</strong>与<strong>NCU 剖析期的工具级锁频</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>控制层面</th>
+<th>典型操作 / 参数</th>
+<th>硬件行为与适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>系统级持久模式与锁频（基准测试期）</td>
+<td><code>nvidia-smi -pm 1</code><br><code>nvidia-smi -lgc &lt;freq&gt;,&lt;freq&gt;</code><br>实验后 <code>nvidia-smi -rgc</code> 复位</td>
+<td>将 SM 图形时钟固定在可持续频率（通常选略低于峰值 Boost、在满载 TDP 下不触发降频的频率），消除跨轮频率漂移</td>
+</tr>
+<tr>
+<td>频率与降频原因监控</td>
+<td><code>nvidia-smi -q -d CLOCK,POWER,TEMPERATURE</code></td>
+<td>核查 <code>Clocks Event Reasons</code> 是否出现 <code>SW Power Cap</code> 或 <code>HW Thermal Slowdown</code>；记录基线时钟与功耗上限</td>
+</tr>
+<tr>
+<td>预热与轮间冷却</td>
+<td><code>warmup_calls=500</code>、<code>cooldown_s=1.0</code>、交替顺序（A-B-A-B）</td>
+<td>跳过首次驱动初始化与频率爬坡；避免某一实现始终在更冷或更热的芯片状态下被测</td>
+</tr>
+<tr>
+<td>NCU 剖析期时钟控制</td>
+<td><code>--clock-control boost</code><br><code>--pipeline-boost-state stable</code></td>
+<td>NCU 在多遍重放（Replay）期间需要跨遍保持严格一致的频率与流水线加速态，否则不同重放遍采集的计数器之间会产生比例失真</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>何时选 <code>--clock-control base</code> 还是 <code>boost</code>？</strong><br>
+<code>base</code> 锁在较低的基础频率，完全不会触及功耗墙，最适合做跨次 NCU 报告的确定性微架构比对；但降低 SM 频率会改变算力与 HBM 带宽的相对比值（使内核显得更偏向计算受限）。本章在 B200 上使用 <code>--clock-control boost --pipeline-boost-state stable</code>，目的是在贴近真实高频运行工况的同时，抑制 Blackwell 流水线动态 Boost 切换造成的跨遍抖动。</p>
+</div>
+<h3 id="2-l2-缓存冲刷l2-flushing的硬件定量原理">2. L2 缓存冲刷（L2 Flushing）的硬件定量原理</h3>
+<p>反复运行同一个 GEMM 内核时，输入矩阵 $A$、$B$ 与输出矩阵 $C$ 是否命中 L2 缓存，会极大改写有效带宽与延迟表现：</p>
+<ul>
+<li><strong>容量定量核算</strong>：以本章 $4096 \times 4096$ BF16 GEMM 为例，三个矩阵的总字节数为：
+\[V_{\text{total}} = 3 \times 4096 \times 4096 \times 2\text{ B} = 96\text{ MiB}\]
+NVIDIA B200 的片上共享 L2 缓存容量约为 <strong>126 MB</strong>（作为对照，H100 为 50 MB）。由于 $96\text{ MiB} < 126\text{ MiB}$，在手动热缓存循环中，矩阵数据极易持续驻留在 L2 中，大幅降低实际 HBM 流量。</li>
+<li><strong>为何写入 256 MiB 缓冲区？</strong>：<code>tvm_tirx.testing.bench.bench</code> 在每次 <code>start</code> 事件之前，向一块 <strong>256 MiB</strong> 的独立设备缓冲区执行写入。256 MiB 超过 B200 L2 容量的 $2\times$，足以依据硬件替换策略（如伪 LRU）把前一次调用遗留的 L2 缓存行几乎全部驱逐出片上缓存，使被测调用处于贴近单次独立推理/大网络层间切换的<strong>冷 L2 状态</strong>，且该冲刷写入严格位于计时区间之外。</li>
+<li><strong>核心误区澄清：<code>torch.cuda.empty_cache()</code> 绝对不冲刷 L2！</strong>
+<code>torch.cuda.empty_cache()</code> 仅通知 PyTorch 的 <code>CUDACachingAllocator</code> 将空闲显存块归还给 CUDA 驱动，它操作的是主机侧内存管理元数据结构，<strong>不会向 GPU 发起任何访存事务，也不会驱逐 GPU L2 缓存中的任何数据行</strong>。</li>
+</ul>
+<h3 id="3-实验条件一致性与延迟-吞吐量换算">3. 实验条件一致性与延迟-吞吐量换算</h3>
+<p>在任何对比实验中，除缓存策略与时钟状态外，必须对齐三大维度：<strong>数值语义</strong>（dtype、layout、转置约定、对齐、累加精度、scale、mask、epilogue、容限）、<strong>测量范围</strong>（分配、转换、重置、辅助核、通信、同步）以及<strong>调优条件</strong>（workspace 上限、是否允许 per-shape autotuning 及搜索预算），并完整记录 GPU、驱动、CUDA、框架、编译器、算法库版本及所选算法配置。</p>
+<p>将微秒级延迟 <code>t_us</code> 换算为稠密 GEMM 吞吐量的公式为：</p>
+<p>\[\text{TFLOP/s} = \frac{2 \times M \times N \times K}{t_{\mu\text{s}} \times 10^6}\]</p>
+<p><strong>分子与分母必须严格对齐同一工作边界</strong>：</p>
+<ul>
+<li>本章 B200 $4096^3$ BF16 GEMM + ReLU 的无剖析中位数为 $105.152\ \mu\text{s}$：
+\[\text{有效吞吐量（Effective TFLOP/s）} = \frac{2 \times 4096^3}{105.152 \times 10^6} \approx \frac{1.37439 \times 10^{11}}{1.05152 \times 10^8} \approx 1307\text{ TFLOP/s}\]
+此数值的分母包含了 ReLU，因此只能称为<strong>有效吞吐量</strong>；若要报告 GEMM 核函数本身的算力，分母必须是仅包裹 GEMM 的计时区间（例如 Proton 测得的 87.00 μs 对应约 1580 TFLOP/s）。报告注意力或融合算子时，还需明确分子口径是完整稠密规模、有效掩码元素，还是实际执行的计算量。</li>
+</ul>
+<hr>
+<h2 id="四多级热点与时间线诊断proton-nsight-systems">四、多级热点与时间线诊断：Proton + Nsight Systems</h2>
+<p>针对 <code>appendix/nsys_example.py</code> 中的 $4096 \times 4096$ BF16 GEMM + ReLU 工作负载，标准化排查分为三步：<strong>无剖析基线 → Proton 核排序 → Nsight Systems 时间线与间隙拆解</strong>。</p>
+<h3 id="1-proton-快速定位热点核函数">1. Proton 快速定位热点核函数</h3>
+<p>运行 <code>--proton-calls 100</code>（前置 500 次预热）并借助 <code>proton-viewer</code> 合并查询 <code>count,time/ms</code> 与 <code>avg_time/us,time/ms</code>：</p>
+<pre><code class="hljs language-text">target_operation               calls    avg/us    total/ms
+├── GEMM kernel                  100      87.00        8.700   ◄── 累计耗时占比 88.1%，首要目标
+└── ReLU kernel                  100      11.71        1.171
+</code></pre>
+<p>读表规则：先用完整核函数名核对调用次数（均为 100 次，排除多余辅助核），再<strong>优先按累计时间 <code>time/ms</code></strong>（而非单次均值）排序锁定首要优化目标。</p>
+<h3 id="2-nsight-systems-时间线捕获与-6-份核心统计表">2. Nsight Systems 时间线捕获与 6 份核心统计表</h3>
+<p>在 <code>--profile-once</code> 模式下，脚本先完成 500 次预热并同步，再以 <code>cudaProfilerStart()</code> / <code>cudaProfilerStop()</code> 精确框定单次目标操作，并用 <code>torch.cuda.nvtx.range</code> 标注主机区间，配合 <code>--capture-range=cudaProfilerApi --capture-range-end=stop --sample=none --cpuctxsw=none</code> 获取低扰动第一遍时间线：</p>
+<figure class="book-figure"><img src="../../assets/images/nsys_b200_timeline.svg" alt="实测 Nsight Systems 时间线：上方显示 CPU 侧 NVTX 区间与 CUDA API，下方显示同一条 GPU 流上的 GEMM 与 ReLU 执行区间" loading="lazy" /><figcaption>实测 Nsight Systems 时间线：上方显示 CPU 侧 NVTX 区间与 CUDA API，下方显示同一条 GPU 流上的 GEMM 与 ReLU 执行区间</figcaption></figure>
+<p>命令行提取报告（务必加 <code>--force-export=true</code> 防止复用陈旧 SQLite）：</p>
+<ul>
+<li><strong><code>cuda_gpu_sum</code></strong>（GPU 活动汇总）：BF16 GEMM 占 92.608 μs（89.4%），ReLU 占 10.944 μs（10.6%）。注意其 <code>Time</code> 百分比的分母仅是所列 GPU 活动 <code>Total Time</code> 之和，<strong>既非挂钟时间占比，也非 GPU 利用率</strong>。</li>
+<li><strong><code>cuda_kern_exec_trace</code></strong>（主机 API 与核执行关联）：GEMM 的主机 Launch API 耗时 50.717 μs、无正向排队时间（内核在 API 返回前即已启动）；ReLU 的 API 耗时 13.474 μs、正向排队时间 <code>Queue Dur = 5.074 μs</code>。</li>
+<li><strong><code>cuda_api_trace</code> / <code>cuda_api_sum</code> / <code>nvtx_*</code></strong>：核查 <code>cudaDeviceSynchronize</code> 的开始时间戳位于 ReLU 结束之后，说明该同步调用并未真正阻塞等待 GPU，测得时长主要为主机侧 API 开销。</li>
+</ul>
+<p>区分三个极易混淆的“最贵”口径：</p>
+<ul>
+<li>累计总耗时最大 → <code>cuda_gpu_sum</code> 的 <code>Total Time</code>（仅比核函数用 <code>cuda_gpu_kern_sum</code>）；</li>
+<li>单组内最慢一次耗时 → <code>cuda_gpu_sum</code> 的 <code>Max</code>（无实例定位信息）；</li>
+<li>具体哪一次调用最慢 → <code>cuda_kern_exec_trace</code> 的 <code>Kernel Dur</code>（结合 <code>Kernel Start</code>、PID/TID 与 GUI <code>Show in Events View</code> 定位）。</li>
+</ul>
+<h3 id="3-gpu-长间隙gap的四段式数学分解与决策树">3. GPU 长间隙（Gap）的四段式数学分解与决策树</h3>
+<p>单条流上的空白不代表整卡空闲（例如 Stream 7 出现空窗时 Stream 8 可能正在执行 Kernel C）。必须先展开所有流、拷贝引擎及跨上下文活动（必要时加 <code>--gpuctxsw=true</code>）确认存在<strong>采集范围内的设备级间隙</strong>，随后将紧随间隙之后的核函数 $B$ 的时间戳与前一核函数 $A$ 对齐分解：</p>
+<pre><code class="hljs language-text">GPU 间隙总跨度:  G = B_start - A_end
+
+A_end ────────────── B_API_Start ──────── B_API_end ────────── B_start
+  │◄── (1) 提交前主机延迟 ──►│◄── (2) API重叠 ──►│◄── (3) 有效排队 ──►│
+</code></pre>
+<p>三个分段（非互斥，可串联共存）的精确公式为：</p>
+<ol>
+<li><strong>提交前主机延迟（Pre-launch Host Delay）</strong>：$\Delta_{\text{host}} = \max(0,\ t_{B,\text{API start}} - t_{A,\text{end}})$
+<ul>
+<li>若显著为正：说明主机线程迟迟未进入 Launch API，排查 Python/框架开销、隐式 CPU 同步、线程被 OS 换出或跨线程提交。</li>
+</ul>
+</li>
+<li><strong>启动 API 与间隙重叠段</strong>：$\Delta_{\text{api}} = \left|\,[t_{A,\text{end}},\, t_{B,\text{start}}] \cap [t_{B,\text{API start}},\, t_{B,\text{API end}}]\,\right|$
+<ul>
+<li>若占主导：结合 <code>API Dur</code>、线程状态与调用栈，区分驱动内部开销、CPU 调度延迟、运行时阻塞或 Profiler 自身开销。</li>
+</ul>
+</li>
+<li><strong>间隙内有效排队段</strong>：$\Delta_{\text{queue}} = \max(0,\ t_{B,\text{start}} - \max(t_{A,\text{end}},\, t_{B,\text{API end}}))$
+<ul>
+<li>若显著为正：排查同流先序任务、<code>cudaStreamWaitEvent</code> 跨流依赖、未采集上下文争抢或硬件调度资源竞争。</li>
+</ul>
+</li>
+</ol>
+<p><strong>典型例证</strong>：</p>
+<ul>
+<li>当 $t_{A,\text{end}} = 20\ \mu\text{s}$、$t_{B,\text{API}} = [95, 98]\ \mu\text{s}$、$t_{B,\text{start}} = 100\ \mu\text{s}$ 时，总间隙 $80\ \mu\text{s}$ 中有 <strong>75 μs</strong> 落在进入 Launch API 之前、3 μs 重叠 API、仅 2 μs 属于排队——根因在主机侧！</li>
+<li>相反，在本章实测中 ReLU 的 <code>Queue Dur = 5.074 μs</code>，但 GEMM 与 ReLU 的实际 GPU 间隙仅为 <code>103.776 - (92.608 + 10.944) = 0.224 μs</code>，因为绝大多数排队时间与 GEMM 的执行期完全重叠。这直接证明 <strong><code>Queue Dur</code> 既不等于 GPU 间隙，也不能单独证明存在依赖阻塞</strong>。</li>
+</ul>
+<p><strong>第二遍长间隙深挖命令策略</strong>：一旦在稳定复现长间隙的工作负载中确认需要查主机根因，切换到 Linux 第二遍诊断模板：<code>--trace=cuda,nvtx,osrt --sample=process-tree --osrt-threshold=1000</code>（过滤短于 1 μs 的常规系统调用，并隐式启用 <code>--cpuctxsw=process-tree</code>）；Python 3.9+ 可加 <code>--python-sampling=true</code> 获取 Python 栈；若仅查线程调度，改用 <code>--sample=none --cpuctxsw=process-tree</code> 降开销；怀疑事件依赖则单独开启 <code>--cuda-event-trace=true</code>（要求用户态驱动 $\ge 12.8$，注意其可能引入流间虚假依赖，若行为变化须立即关闭）。</p>
+<hr>
+<h2 id="五nsight-compute-ncu-微架构诊断与-sol-stall-核查清单">五、Nsight Compute (<code>ncu</code>) 微架构诊断与 SOL / Stall 核查清单</h2>
+<p>选定最贵核函数（本例为 <code>regex:.*nvjet_sm100.*</code>）后，遵循<strong>从宏观覆盖到微观停顿</strong>的严格 5 步阅读顺序，并用 B200 BF16 GEMM 实测数据贯穿验证每一步计算。</p>
+<h3 id="1-b200-bf16-gemm-定量解剖launchstats-occupancy">1. B200 BF16 GEMM 定量解剖（<code>LaunchStats</code> → <code>Occupancy</code>）</h3>
+<p>在 NVIDIA B200 上，单 SM 硬件规格为：<strong>65,536 个 32 位寄存器</strong>、<strong>228 KB 共享内存</strong>、<strong>最多 2,048 个驻留线程（64 Warps）</strong>、<strong>4 个 Warp 调度器（每调度器上限 16 Warps）</strong>，整卡共 <strong>148 个 SM</strong>。</p>
+<p>实测 <code>nvjet_sm100</code> 核函数（<code>Grid=512 blocks, Block=256 threads=8 warps, Cluster=4 blocks</code>）的资源核算如下：</p>
+<ul>
+<li><strong>寄存器上限</strong>：每线程 255 寄存器 $\Rightarrow$ 单块占用 $255 \times 256 = 65{,}280 \le 65{,}536$；两块需 $130{,}560 > 65{,}536 \Rightarrow \text{Block Limit Registers} = 1$。</li>
+<li><strong>共享内存上限</strong>：动态共享内存 $213.28\text{ KB} \le 228\text{ KB}$；两块至少需 $426.56\text{ KB} > 228\text{ KB} \Rightarrow \text{Block Limit Shared Mem} = 1$。</li>
+<li><strong>驻留与占用率</strong>：两项资源各自独立把每 SM 块数锁死在 1（即最多 8 个驻留 Warp）：
+\[\text{Theoretical Occupancy} = \frac{1 \times 8\text{ warps}}{64\text{ warps}} = 12.50\%, \qquad \text{Achieved Occupancy} = 8.97\%\]</li>
+<li><strong>整卡波次</strong>：全卡理论同时驻留 $148 \times 1 = 148$ 块，网格 512 块（128 个簇），因此：
+\[\text{Waves Per SM} = \frac{512}{148} = 3.46\]
+（对于启用 Thread-Block Cluster 的核函数，应以 NCU 报告值为准，编程估算可用 <code>cudaOccupancyMaxActiveClusters</code>）。网格覆盖充足，但单 SM 驻留 Warp 极少，为后续延迟隐藏能力埋下隐患。</li>
+</ul>
+<h3 id="2-nsight-compute-solspeed-of-light四象限诊断清单">2. Nsight Compute SOL（Speed Of Light）四象限诊断清单</h3>
+<p><code>SpeedOfLight</code> 中的 Compute（最忙计算路径）、Memory（最忙访存侧路径）与 DRAM（外部 HBM 接口）各自采用<strong>独立的可持续硬件峰值作为分母</strong>，彼此<strong>不可相加</strong>，也不代表执行时间比例。按以下清单决定下一步采集与排查路径：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>SOL 象限工况</th>
+<th>典型读数特征</th>
+<th>第一时间要采集/查看的 NCU 章节</th>
+<th>核心诊断逻辑与排查重点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>① Compute 主导</strong>（本例工况）</td>
+<td>Compute 显著高于 Memory（如 77.74% vs 38.71%，DRAM 12.88%）</td>
+<td><code>ComputeWorkloadAnalysis</code> → <code>SchedulerStats</code> → <code>WarpStateStats</code></td>
+<td><strong>切忌直接断言 <code>compute-bound</code>！</strong> 先对照 <code>Pipe Utilization</code> 活跃周期与 <code>Issue Slots Busy</code>：若流水线活跃但发射槽极空，必须下钻调度器与停顿状态查延迟隐藏不足</td>
+</tr>
+<tr>
+<td><strong>② Memory 主导</strong></td>
+<td>Memory 显著高于 Compute</td>
+<td><code>MemoryWorkloadAnalysis</code> + <code>_Chart</code> + <code>_Tables</code></td>
+<td>按 <strong>DRAM 占比</strong>二分：<br>• <strong>DRAM 同样高</strong>：聚焦 HBM 带宽、访存合并、数据复用与分块尺寸；<br>• <strong>DRAM 偏低</strong>：聚焦片上路径——L2 命中率、L1/TEX 吞吐、共享内存 Bank Conflict 或寄存器溢出引发的 Local Memory 流量</td>
+</tr>
+<tr>
+<td><strong>③ Compute 与 Memory 双低</strong></td>
+<td>两者均远低于硬件峰值</td>
+<td><code>LaunchStats</code> → <code>Occupancy</code> → <code>SchedulerStats</code> → <code>WarpStateStats</code></td>
+<td>先看 <code>Grid Size</code> / <code>Waves Per SM</code> 是否连 SM 都未填满（波次尾效应或块数太少）；若网格充足，则一定是<strong>延迟受限（Latency-bound）</strong>或<strong>同步受限</strong>，直接查 <code>No Eligible</code> 与主停顿项</td>
+</tr>
+<tr>
+<td><strong>④ Compute 与 Memory 双高</strong></td>
+<td>两者均逼近高位区间</td>
+<td>同时展开计算与访存两路细节</td>
+<td>在计算侧和访存侧各锁定 1 个最具体候选瓶颈，<strong>严格执行单变量消融实验</strong>（一次只改一项），以无剖析延迟裁决谁在关键路径上</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="3-计算流水线双分母陷阱与调度器-littles-law-推导">3. 计算流水线双分母陷阱与调度器 Little's Law 推导</h3>
+<p>针对本例展开 <code>ComputeWorkloadAnalysis</code> → <code>SchedulerStats</code> → <code>WarpStateStats</code>（同一轮独立采集）：</p>
+<ol>
+<li><strong>为什么 <code>TMEM / TC / Tensor (FP)</code> 活跃周期高达 ~78%，而 <code>Issue Slots Busy</code> 仅有 3.20%？</strong>
+<ul>
+<li><code>Compute Throughput Breakdown</code> 中，<code>Mem Tensor</code>（Blackwell 片上张量内存路径，区别于 HBM 和异步搬运引擎 TMA）为 77.74%，<code>Pipe Tc</code> 为 77.48%，<code>Pipe Tensor</code> 为 77.42%（三者统计的硬件活动存在覆盖，严禁相加），而 <code>Pipe Alu</code>（1.36%）、<code>Pipe Tma</code>（1.10%）、<code>Pipe Fma</code>（0.61%）极低。</li>
+<li>在 <code>Pipe Utilization</code> 中，同一流水线存在两个分母截然不同的视图：</li>
+</ul>
+</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>流水线</th>
+<th style="text-align:right">活跃周期视图（<code>% of elapsed cycles</code>）</th>
+<th style="text-align:right">指令速率视图（<code>% of peak instructions executed</code>）</th>
+<th>硬件物理解释</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TMEM (Tensor Memory)</code></td>
+<td style="text-align:right">78.39%</td>
+<td style="text-align:right">0.04%</td>
+<td>单条粗粒度 Tensor/TMEM 指令发射后会在硬件流水线中持续占据数十个周期，因此低发射频率即可维持高活跃周期</td>
+</tr>
+<tr>
+<td><code>TC</code></td>
+<td style="text-align:right">78.12%</td>
+<td style="text-align:right">0.38%</td>
+<td>同上；两视图分母不同，绝不可加减</td>
+</tr>
+<tr>
+<td><code>Tensor (FP)</code></td>
+<td style="text-align:right">78.07%</td>
+<td style="text-align:right">0.61%</td>
+<td>表明 Tensor Core 确实在做主力工作，但仍需检查调度器为何在剩余周期无法发射指令</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>从 <code>SchedulerStats</code> 到 <code>WarpStateStats</code> 的定量恒等式（Little's Law 验证）</strong>：
+单个 SM 有 4 个调度器，本核函数理论最多驻留 8 个 Warp $\Rightarrow$ <code>Theoretical Warps Per Scheduler</code> $= 8 / 4 = 2.00$（硬件上限 16）。实测每个调度器：
+<ul>
+<li><code>Active Warps Per Scheduler</code> $= 1.44$（已驻留未完成）；</li>
+<li><code>Eligible Warps Per Scheduler</code> $= 0.04$（注意：<strong>0.04 是平均 Warp 个数，不是 4%！</strong>）；</li>
+<li><code>Issued Warp Per Scheduler</code> $= 0.04$；</li>
+<li><code>No Eligible</code> $= 96.11\%$（分母仅计入该子分区至少有 1 个在途 Warp 的周期），意味着有活跃 Warp 时，<strong>96.11% 的周期里没有任何 Warp 就绪</strong>，直接对应 <code>Issue Slots Busy = 3.20%</code>！</li>
+<li>进一步，根据每周期平均活跃 Warp 数与平均发射指令数的比值（排队论 Little's Law），每发射一条 Warp 指令所分摊的总 warp-cycles 为：
+\[\text{Warp Cycles Per Issued Instruction} = \frac{\text{Active Warps Per Scheduler}}{\text{Issued Warps Per Scheduler}} \approx \frac{1.44}{1 - 0.9611} = \frac{1.44}{0.0389} \approx 37.0\text{ warp-cycles/inst}\]</li>
+<li>这与 NCU <code>WarpStateStats</code> 报告的 <strong>37.00 warp-cycles / issued instruction</strong> 严丝合缝！其中 <code>Stall Long Scoreboard</code> 独占 <strong>32.11 warp-cycles / issued instruction</strong>，占全部归一化 warp-cycles 的 $32.11 / 37.00 \approx 86.8\%$。</li>
+</ul>
+</li>
+</ol>
+<div class="callout"><p><strong>核心概念纠偏：Warp-Cycle 占比 ≠ 核函数执行时间占比</strong><br>
+1 个 Warp 在某状态停留 1 周期贡献 1 个 warp-cycle，4 个 Warp 同时停留该状态则贡献 4 个 warp-cycles。NCU 将累计 warp-cycles 除以已发射指令总数进行归一化，因此 <code>Stall Long Scoreboard</code> 占 86.8% 表示<strong>归一化的 Warp 等待周期占比</strong>，而非“如果消除该停顿就能提速 86.8%”。同样，NCU 规则给出的 <code>Est. Speedup</code> 只是模型估算，仅用于排优先级，真实加速必须由无剖析基准验证。</p>
+</div>
+<h3 id="4-nsight-compute-warp-stall-完整诊断核查清单">4. Nsight Compute Warp Stall 完整诊断核查清单</h3>
+<p>下表整合本章涉及及工程中最核心的 Warp 停顿状态，作为日常排查的速查清单：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Stall 状态</th>
+<th>硬件记分板 / 触发机理</th>
+<th>优先关联检查的指标与页面</th>
+<th>典型代码根因与优化杠杆</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>Long Scoreboard</code></strong>（本例 32.11，占 86.8%）</td>
+<td>下一条指令依赖经由 <strong>L1TEX</strong> 路径返回的变长延迟访存（Global / Local / Surface / Texture；数据可能最终来自 L1、L2 或 DRAM）</td>
+<td><code>MemoryWorkloadAnalysis</code>（区分 L1/L2/DRAM 层级）+ <code>SourceCounters</code>（定位具体 SASS 加载指令）</td>
+<td>• 提升驻留 Warp 数隐藏延迟（需同步破除所有 <code>Block Limit</code>）<br>• 提前发起异步加载 / 预取（TMA / <code>cp.async</code> 多级流水）<br>• 缩短加载到消费间的依赖链，检查是否寄存器溢出到 Local Memory</td>
+</tr>
+<tr>
+<td><strong><code>Short Scoreboard</code></strong></td>
+<td>下一条指令依赖片上固定/短延迟单元结果（主要是 Shared Memory 读取、特殊函数或部分片上指令）</td>
+<td><code>MemoryWorkloadAnalysis_Tables</code>（Shared Memory Bank Conflict / Wavefronts）+ <code>SourceCounters</code></td>
+<td>• 消除共享内存 Bank Conflict（XOR Swizzle / Padding）<br>• 向量化加载（<code>ld.shared.v4</code>）与指令重排（将消费指令延后）</td>
+</tr>
+<tr>
+<td><strong><code>Barrier</code></strong></td>
+<td>当前 Warp 已到达 CTA/Cluster 同步屏障（<code>__syncthreads</code> / <code>mbarrier</code>），等待其他 Warp 抵达</td>
+<td><code>WarpStateStats</code> + <strong>IKET 核内时间线</strong>（量化各 Warp 角色到达时间差）</td>
+<td>• 均衡各 Warp 的计算/搬运工作量，消除长尾 Warp<br>• 在 Warp 特化设计中调整生产者/消费者流水深度，避免消费者空等屏障</td>
+</tr>
+<tr>
+<td><strong><code>Not Selected</code></strong></td>
+<td>当前 Warp <strong>已就绪</strong>（依赖全满足、执行单元空闲），但本周期调度器选择了同子分区内的其他就绪 Warp</td>
+<td><code>SchedulerStats</code>（<code>Eligible Warps &gt; 1</code>）+ <code>Issue Slots Busy</code></td>
+<td>• <strong>良性拥挤信号</strong>（说明延迟隐藏充足）；若同时某计算管线已满则接近发射/算力上限，可通过减少冗余标量指令、循环展开或指令融合进一步压缩总指令数</td>
+</tr>
+<tr>
+<td><strong><code>LG Throttle</code> / <code>Tex Throttle</code></strong>（工程扩展）</td>
+<td>L1TEX / LSU 访存指令队列已满，发射被背压阻塞</td>
+<td><code>MemoryWorkloadAnalysis</code>（请求队列与合并度）</td>
+<td>• 合并离散标量访存为 128-bit 宽向量加载，降低单位字节对应的指令请求密度</td>
+</tr>
+<tr>
+<td><strong><code>Math Pipe Throttle</code></strong>（工程扩展）</td>
+<td>目标算术/Tensor 流水线输入队列满，需等待前序计算指令腾出槽位</td>
+<td><code>ComputeWorkloadAnalysis</code>（对应 Pipe 活跃率）</td>
+<td>• 已逼近该计算管线吞吐上限；检查低效指令占比（如隐式 FP32/INT 转换或地址计算），或重构算法减少总运算量</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="5-sourcecounters-源码关联与科学假设-验证闭环">5. <code>SourceCounters</code> 源码关联与“科学假设-验证”闭环</h3>
+<ul>
+<li><strong>定位到指令与源码行</strong>：对于库核函数（如 <code>nvjet_sm100</code>），通过 <code>--section SourceCounters</code> 与 <code>--page source --print-source sass</code> 查看 <code>Warp Stall Sampling (Not-issued Samples)</code> 与 <code>Instructions Executed</code>，找到 <code>Long Scoreboard</code> 采样最密集的加载指令；对于自编 TIRx 核函数，先配置 <code>TVM_CUDA_COMPILE_MODE=nvcc</code> 和 <code>TVM_KERNEL_DUMP=&quot;$PWD/reports/tvm-kernels&quot;</code> 在新进程中重编译以嵌入行号信息，再通过 <code>--import-source yes --source-folders &quot;$TVM_KERNEL_DUMP&quot;</code> 在 GUI 或 <code>--print-source cuda,sass</code> 中实现 CUDA 源码与 SASS 的逐行联动（也可用 <code>executable.mod.imports[0].inspect_source(&quot;cuda&quot;)</code> 查看生成代码）。</li>
+<li><strong>验证假设的两条独立正交实验</strong>：
+<ol>
+<li><strong>提升驻留 Warp 实验（警惕双约束陷阱）</strong>：在本例中寄存器和共享内存的 <code>Block Limit</code> <strong>同为 1</strong>。若只降低寄存器用量而不降低共享内存，每 SM 仍只能驻留 1 块，占用率原地踏步！必须同时将所有限制项的 <code>Block Limit</code> 提升至 $\ge 2$，且同时监控是否因压缩寄存器引发 Local Memory 溢出，或因削减共享内存导致数据复用下降。</li>
+<li><strong>缩短依赖链实验</strong>：保持驻留度不变，将加载/预取前移或拆分依赖链。由于 <code>Long Scoreboard</code> 按已发射指令归一化，单看该值下降不足以证明变快，必须走完严格三步验收：
+<ul>
+<li><strong>Step 1 正确性</strong>：相同输入、相同 FP32 参考与容限下通过校验；</li>
+<li><strong>Step 2 预测指标</strong>：重采相同 NCU 章节，确认目标指标按预期移动（驻留实验看 Active/Eligible/Issued Warps；依赖链实验看 <code>Long Scoreboard</code>）；</li>
+<li><strong>Step 3 真实延迟</strong>：彻底关闭 Proton / Nsight / NCU，用原始的无剖析 CUDA Event 基线比对修改前后的中位数与样本波动。</li>
+</ul>
+</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h2 id="六核内-warp-角色剖析iketin-kernel-event-tracing">六、核内 Warp 角色剖析：IKET（In-Kernel Event Tracing）</h2>
+<p>在 Hopper（<code>sm_90a</code>）与 Blackwell（<code>sm_100a</code>）的 Warp 特化（Warp-Specialized）核函数中，不同 Warp 分别扮演 TMA 生产者、MMA 消费者或 Epilogue 写回角色。Nsight Systems 只能看到整个核函数的一个实心色块，NCU 只能看到整块聚合后的 <code>Barrier</code> 平均值，而 <strong>IKET</strong> 能在单 CTA 内部为每个 Warp 角色画出 Perfetto 时间线。</p>
+<p>以 <code>appendix/iket_example.py</code>（1 CTA = 64 线程 = 2 Warps）为例，其核内执行时序如下：</p>
+<pre><code class="hljs language-text">Warp 0 (Producer): [mark:kernel_start]─[producer_load: 256 elems GMEM→SMEM]─[wait_for_data(短)]─┤
+                                                                                                 │ cta_sync()
+Warp 1 (Consumer): [mark:kernel_start]─[─────────── wait_for_data (显著拉长) ───────────────────]─┴─[consumer_compute: 2x+1]
+</code></pre>
+<p><strong>IKET 工程落地四项铁律</strong>：</p>
+<ol>
+<li><strong>依赖版本严格锁定</strong>：TVM 0.26 绑定 <code>cutlass-4.6.0</code> 配置档，须安装精确版本 <code>nvidia-cutlass-dsl[cu13]==4.6.0</code>、<code>nvidia-cuda-nvdisasm==13.3.73</code>、<code>nvidia-cuda-nvrtc==13.2.78</code> 并确认 <code>run-iket --help</code> 可用（H100 上需将目标架构 <code>sm_100a</code> 改为 <code>sm_90a</code>）。</li>
+<li><strong>编译与首次加载置于 <code>iket.run</code> 回调内</strong>：<code>iket.run</code> 会在独立采集子进程中重启脚本，只有把 <code>tvm_tirx.tirx.compile()</code> 和 <code>.jit()</code> 放进 <code>profile_workload()</code>，才能在 IKET 激活期间完成插桩编译与加载。</li>
+<li><strong>控制流区间严格成对平衡</strong>：瞬时事件用 <code>mark()</code>，阶段区间用成对的 <code>range_push()</code> / <code>range_pop()</code>（或 <code>range_start()</code> / <code>range_end()</code>），沿任意 Warp 可能走到的每条分支都必须严格配对；务必显式标记等待区间（如 <code>wait_for_data</code>）以便在 Perfetto 中直接识别同步失衡。</li>
+<li><strong>仅作诊断，不作测速</strong>：IKET 注入的记录代码会改变生成的 SASS 并引入显著开销，正式延迟报告仍须回到未插桩的 CUDA Event 基线。</li>
+</ol>
+<hr>
+<h2 id="七深度推导与自测思考题">七、深度推导与自测思考题</h2>
+<details class="problem-details"><summary>思考题 1：为什么在 B200 上测 4096×4096 BF16 GEMM 时，torch.cuda.empty_cache() 无法消除热缓存偏差，而 256 MiB 缓冲写入可以？</summary><div class="details-body"><p><strong>问题</strong>：假设你用手动 CUDA Event 循环连续测量 $4096 \times 4096$ BF16 GEMM（输入 $A, B$ 与输出 $C$ 复用同一显存地址），并在每次迭代前调用了 <code>torch.cuda.empty_cache()</code>。请问这是否达到了冷缓存（Cold L2）基准测试的要求？请定量说明。</p>
+<p><strong>推导与解答</strong>：</p>
+<ol>
+<li><strong>计算工作集与 L2 容量关系</strong>：
+\[V_{\text{GEMM}} = (4096 \times 4096 \times 2\text{ B}) \times 3 = 96\text{ MiB}\]
+NVIDIA B200 片上共享 L2 缓存容量约 126 MB，大于 96 MiB。因此复用相同矩阵地址时，前一次迭代访问过的 $A, B, C$ 缓存行会高度留存在 L2 中，下一次迭代直接命中 L2 而无需从 HBM 重新读取。</li>
+<li><strong>为何 <code>torch.cuda.empty_cache()</code> 无效</strong>：
+PyTorch 的 <code>empty_cache()</code> 仅释放 <code>CUDACachingAllocator</code> 持有的<strong>空闲未分配</strong>显存块给 CUDA 驱动，既不会移动当前存活张量 $A, B, C$ 的虚拟/物理地址，也不会向 GPU 发射任何内存读写指令去驱逐硬件 L2 缓存行。因此 L2 依然是热的。</li>
+<li><strong>为何 256 MiB 写入有效</strong>：
+<code>tvm_tirx.testing.bench.bench</code> 在每次 <code>start</code> 事件之前向一块 256 MiB 的独立设备缓冲执行写操作。$256\text{ MiB} > 2 \times 126\text{ MB}$，足以确保整片 L2 缓存的所有 Set 都被新写入的脏数据替换，将前一次迭代残留的矩阵数据驱逐回 HBM，从而在计时区间开始时建立一致的冷 L2 基线。</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 2：给定 Nsight Systems 时间戳，定量拆解 GPU 长间隙并辨析 Queue Dur 陷阱</summary><div class="details-body"><p><strong>问题</strong>：某次 Nsight Systems 采集在确认全卡无其他并发流活动后，于 <code>cuda_kern_exec_trace</code> 中读到以下两条记录（单位：μs）：</p>
+<ul>
+<li>核函数 A：<code>Kernel Start = 10.0</code>，<code>Kernel Dur = 40.0</code></li>
+<li>核函数 B：<code>API Start = 42.0</code>，<code>API Dur = 12.0</code>，<code>Kernel Start = 62.0</code>，<code>Kernel Dur = 30.0</code></li>
+</ul>
+<p>请计算：(1) A 与 B 之间的实际 GPU 间隙 $G$；(2) Nsight Systems 报告的 B 的 <code>Queue Dur</code>；(3) 将 GPU 间隙拆分为“提交前主机延迟 / API 重叠段 / 间隙内有效排队段”，并指出下一步应优先查主机侧还是 GPU 侧。</p>
+<p><strong>推导与解答</strong>：</p>
+<ol>
+<li><strong>起止时间戳还原</strong>：
+<ul>
+<li>$t_{A,\text{end}} = 10.0 + 40.0 = 50.0\ \mu\text{s}$</li>
+<li>$t_{B,\text{API end}} = 42.0 + 12.0 = 54.0\ \mu\text{s}$</li>
+<li>实际 GPU 间隙：$G = t_{B,\text{start}} - t_{A,\text{end}} = 62.0 - 50.0 = 12.0\ \mu\text{s}$。</li>
+</ul>
+</li>
+<li><strong>报告的 <code>Queue Dur</code></strong>：
+<ul>
+<li><code>Queue Dur</code> 定义为从 API 返回到核函数启动的正向间隔：
+\[\text{Queue Dur} = \max(0,\ t_{B,\text{start}} - t_{B,\text{API end}}) = 62.0 - 54.0 = 8.0\ \mu\text{s}\]</li>
+</ul>
+</li>
+<li><strong>三段式间隙分解</strong>：
+<ul>
+<li>提交前主机延迟：$\max(0,\ 42.0 - 50.0) = 0\ \mu\text{s}$（主机在 A 结束前 8 μs 就已经进入 B 的 Launch API，因此<strong>并非</strong>主机调度迟到）；</li>
+<li>启动 API 重叠段：$|[50.0, 62.0] \cap [42.0, 54.0]| = 54.0 - 50.0 = 4.0\ \mu\text{s}$；</li>
+<li>间隙内有效排队段：$\max(0,\ 62.0 - \max(50.0, 54.0)) = 62.0 - 54.0 = 8.0\ \mu\text{s}$。</li>
+</ul>
+</li>
+<li><strong>诊断结论</strong>：
+总间隙 $12.0\ \mu\text{s}$ 中，8.0 μs（占三分之二）落在 Launch API 返回之后的纯排队段，4.0 μs 落在 API 内部。应<strong>优先排查 GPU 侧与流同步依赖</strong>（如前序隐式事件等待 <code>cudaStreamWaitEvent</code>、跨上下文争抢或流队列排程，可用 <code>--cuda-event-trace=true</code> 与 <code>--gpuctxsw=true</code> 复核），同时检查 B 的 Launch API 为何耗时 12 μs（是否存在驱动侧参数准备或阻塞）。</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：B200 双约束占用率优化可行性反推与 Warp-Cycle 归一化验算</summary><div class="details-body"><p><strong>问题</strong>：针对本章 B200 BF16 GEMM 核函数（<code>Block Size = 256</code>、<code>Registers Per Thread = 255</code>、<code>Dynamic Shared Memory Per Block = 213.28 KB</code>），假设你正在优化一个同等配置的自研 TIRx 核函数，目标是让每个 SM 能同时驻留 <strong>2 个线程块</strong>（理论占用率从 12.50% 提升到 25.00%）。
+(1) 请分别计算单线程寄存器上限与单块动态共享内存上限必须压低到多少以下（忽略驱动微小保留量与分配粒度）？
+(2) 若修改后 NCU 测得每调度器 <code>Active Warps = 3.20</code>、<code>No Eligible = 92.00%</code>，请推算其 <code>Warp Cycles Per Issued Instruction</code> 约为多少？单凭 <code>Stall Long Scoreboard</code> 从 32.11 降到 28.00 能否断言核函数变快了？</p>
+<p><strong>推导与解答</strong>：</p>
+<ol>
+<li><strong>双资源上限反推</strong>（B200 每 SM 拥有 65,536 个 32 位寄存器、228 KB 共享内存）：
+<ul>
+<li><strong>寄存器约束</strong>：2 个 256 线程块共 512 线程，故单线程寄存器上限为：
+\[R_{\max} \le \left\lfloor \frac{65{,}536}{2 \times 256} \right\rfloor = 128\text{ registers/thread}\]
+（实际受限于 SM 寄存器分配粒度，通常需 $\le 128$ 且经 NCU <code>Block Limit Registers</code> 实测确认）。</li>
+<li><strong>共享内存约束</strong>：2 个块共享 228 KB，故单块共享内存须压缩至：
+\[S_{\max} \le \frac{228\text{ KB}}{2} = 114\text{ KB/block}\]
+（还需扣除驱动保留空间，实际安全目标往往低于 ~112 KB）。</li>
+<li><strong>工程警示</strong>：必须<strong>同时</strong>满足 $R \le 128$ 与 $S \le 114\text{ KB}$ 才能让每 SM 驻留 2 块；且将寄存器从 255 压到 128 极易触发严重寄存器溢出到 Local Memory（反而暴增 L1TEX 压力），因此未必带来净加速。</li>
+</ul>
+</li>
+<li><strong>Warp-Cycle 归一化估算与判定</strong>：
+<ul>
+<li>有活跃 Warp 时，每周期平均发射概率（每调度器已发射 Warp 数）约 $1 - 0.92 = 0.08$：
+\[\text{Warp Cycles Per Issued Instruction} \approx \frac{3.20}{0.08} = 40.0\text{ warp-cycles/inst}\]</li>
+<li><strong>不能单凭 <code>Stall Long Scoreboard</code> 下降断言变快</strong>：该指标的分母是<strong>已发射 Warp 指令数</strong>。如果代码改动引入了额外标量/地址指令（或因溢出增加了局部内存指令），分母变大本身就能拉低每指令分摊的停顿周期，而总执行时间反而变长！最终加速结论必须由关闭所有 Profiler 后的无剖析 CUDA Event 中位数延迟来裁决。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../flash-attention/"><span class="pager-dir">← 上一章 (Ch 15)</span><span class="pager-title">FlashAttention-4 完整实现</span></a>
+        <a class="pager-card next" href="../appendix-debugging/"><span class="pager-dir">下一章 (App B) →</span><span class="pager-title">附录 B：异步 Kernel 排障</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一观测栈全景测量与诊断的层次划分">一、观测栈全景：测量与诊断的层次划分</a></li><li class="toc-h3"><a href="#计时前的硬性前置正确性预检与边界契约">计时前的硬性前置：正确性预检与边界契约</a></li><li class="toc-h2"><a href="#二精准计时原语多流-dagpdl-与-cupti-vs-cuda-events-方差剖析">二、精准计时原语、多流 DAG、PDL 与 CUPTI vs CUDA Events 方差剖析</a></li><li class="toc-h3"><a href="#1-三种基础计时范式对照">1. 三种基础计时范式对照</a></li><li class="toc-h3"><a href="#2-多流-dag-与单流-pdl-计时拓扑">2. 多流 DAG 与单流 PDL 计时拓扑</a></li><li class="toc-h3"><a href="#3-深度剖析cupti-vs-cuda-events-计时方差从何而来">3. 深度剖析：CUPTI vs CUDA Events 计时方差从何而来？</a></li><li class="toc-h2"><a href="#三基准实验可控性深度解析时钟锁定与-l2-缓存冲刷">三、基准实验可控性深度解析：时钟锁定与 L2 缓存冲刷</a></li><li class="toc-h3"><a href="#1-时钟锁定clock-locking与热功耗漂移控制">1. 时钟锁定（Clock Locking）与热功耗漂移控制</a></li><li class="toc-h3"><a href="#2-l2-缓存冲刷l2-flushing的硬件定量原理">2. L2 缓存冲刷（L2 Flushing）的硬件定量原理</a></li><li class="toc-h3"><a href="#3-实验条件一致性与延迟-吞吐量换算">3. 实验条件一致性与延迟-吞吐量换算</a></li><li class="toc-h2"><a href="#四多级热点与时间线诊断proton-nsight-systems">四、多级热点与时间线诊断：Proton + Nsight Systems</a></li><li class="toc-h3"><a href="#1-proton-快速定位热点核函数">1. Proton 快速定位热点核函数</a></li><li class="toc-h3"><a href="#2-nsight-systems-时间线捕获与-6-份核心统计表">2. Nsight Systems 时间线捕获与 6 份核心统计表</a></li><li class="toc-h3"><a href="#3-gpu-长间隙gap的四段式数学分解与决策树">3. GPU 长间隙（Gap）的四段式数学分解与决策树</a></li><li class="toc-h2"><a href="#五nsight-compute-ncu-微架构诊断与-sol-stall-核查清单">五、Nsight Compute (ncu) 微架构诊断与 SOL / Stall 核查清单</a></li><li class="toc-h3"><a href="#1-b200-bf16-gemm-定量解剖launchstats-occupancy">1. B200 BF16 GEMM 定量解剖（LaunchStats → Occupancy）</a></li><li class="toc-h3"><a href="#2-nsight-compute-solspeed-of-light四象限诊断清单">2. Nsight Compute SOL（Speed Of Light）四象限诊断清单</a></li><li class="toc-h3"><a href="#3-计算流水线双分母陷阱与调度器-littles-law-推导">3. 计算流水线双分母陷阱与调度器 Little's Law 推导</a></li><li class="toc-h3"><a href="#4-nsight-compute-warp-stall-完整诊断核查清单">4. Nsight Compute Warp Stall 完整诊断核查清单</a></li><li class="toc-h3"><a href="#5-sourcecounters-源码关联与科学假设-验证闭环">5. SourceCounters 源码关联与“科学假设-验证”闭环</a></li><li class="toc-h2"><a href="#六核内-warp-角色剖析iketin-kernel-event-tracing">六、核内 Warp 角色剖析：IKET（In-Kernel Event Tracing）</a></li><li class="toc-h2"><a href="#七深度推导与自测思考题">七、深度推导与自测思考题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

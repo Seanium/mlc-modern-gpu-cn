@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>附录 B：Warp 专业化异步 Kernel 调试与死锁排障指南 · 交互精学版 · Modern GPU Programming</title>
+  <meta name="description" content="mbarrier 死锁定位、竞态条件复现、Compute Sanitizer 与 PTX/SASS 审查" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../appendix-debugging/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link active" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">App B · 交互精学版</div>
+        <h1 class="chapter-title">附录 B：Warp 专业化异步 Kernel 调试与死锁排障指南</h1>
+        <p class="chapter-subtitle">mbarrier 死锁定位、竞态条件复现、Compute Sanitizer 与 PTX/SASS 审查</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../../appendix-debugging/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在 Blackwell（<code>sm_100a</code>）架构上，Warp-Specialized 异步内核（例如进阶 GEMM 的 Step 7–9 以及 Flash Attention 中的 $QK^T$ MMA → Softmax → $PV$ MMA → Correction 流水线）将 <strong>TMA 异步搬运</strong>、<strong><code>tcgen05</code> 张量核计算</strong> 与 <strong>TMEM/SMEM 写回</strong> 拆分给不同的 Warpgroup/Warp 并行推进。一旦发生死锁、越界崩溃或条纹状错数，靠盲目改写 Python/TIRx 源码几乎不可能定位根因——因为绝大多数运行时故障本质上都是<strong>跨角色数据交接（Handoff）契约的局部破坏</strong>。</p>
+<p>本精学指南按“<strong>环境隔离 → 四维交接建模 → 生成 CUDA 逆向核对 → <code>mbarrier</code> 死锁根因矩阵与相位失配推导 → 内存代理与栅栏序 → Compute Sanitizer 实战工作流 → 性能降级排查</strong>”的工程闭环，系统拆解 Warp-Specialized 内核的调试方法论。</p>
+<h2 id="调试前置检查与-8-步标准工作流">调试前置检查与 8 步标准工作流</h2>
+<p>在怀疑同步逻辑或重写算法之前，必须先切断两类最高频的干扰源：<strong>错配的运行环境</strong>与<strong>已被污染的 CUDA 上下文</strong>。</p>
+<pre><code class="hljs language-bash">python -c <span class="hljs-string">&quot;import tvm_tirx, tvm_tirx.tirx; print(tvm_tirx.__file__, tvm_tirx.__version__)&quot;</span>
+python -c <span class="hljs-string">&quot;import torch; print(torch.cuda.get_device_name(), torch.cuda.get_device_capability())&quot;</span>
+</code></pre>
+<div class="callout"><p><strong>上下文污染（Context Poisoning）与重启铁律</strong>：一旦内核触发非法内存访问（Illegal Memory Access）、驱动层 XID 错误或 <code>CUDA context poisoned</code>，CUDA 运行时并不会自动恢复设备上下文状态——此后连完全无关的 <code>torch.randn</code> 也会报错。<strong>每次遇到内存崩溃或 XID 后，必须重启 Python 进程再验证修复</strong>，否则你观测到的仍是上一次崩溃的残余错误。</p>
+</div>
+<h3 id="8-步标准定位闭环">8 步标准定位闭环</h3>
+<pre><code class="hljs language-text">[Step 1] 缩至最小可复现 shape 运行 run_correctness()（若报非法访存 -&gt; 立即重启 Python）
+   │
+   ▼
+[Step 2] 编译是否失败？ ──(是)──► 检查 wheel 版本 / sm_100a target / Tx.apply / Buffer Scope
+   │(否)
+   ▼
+[Step 3] 导出并保存 inspect_source(&quot;cuda&quot;)，先 grep 角色守卫 / mbarrier_init / tcgen05 / cp.async.bulk.tensor / __syncthreads()
+   │
+   ▼
+[Step 4] 针对失败路径手写「Roles / Storage / Handoff / Lifetime」四维交接工作表
+   │
+   ▼
+[Step 5] 将生成的 CUDA 与工作表逐项比对（init 位置、角色守卫、集合操作作用域、相位、生命周期）
+   │
+   ▼
+[Step 6] 按症状归类：死锁 | 崩溃/污染 | 计算错误 | 正确但偏慢 -&gt; 进入对应专项排查
+   │
+   ▼
+[Step 7] 每次仅修改一处交接原语（init count / phase / role guard / fence / TMA drain / TMEM alloc-dealloc / next_tile）
+   │
+   ▼
+[Step 8] 必须先通过最小 shape 正确性测试，再进入大 shape 性能测量
+</code></pre>
+<h2 id="四维数据交接工作表data-handoff-worksheet">四维数据交接工作表（Data Handoff Worksheet）</h2>
+<p>无论是 GEMM 的 <code>TMA → MMA → Writeback</code> 流水线，还是 Flash Attention 的 <code>QK^T MMA → Softmax → PV MMA → Correction</code> 多阶段流水线，修改任何代码前都应先把异步协议显式落表：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>必须写清的硬件契约</th>
+<th>对应生成的 CUDA 核对项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Roles（角色）</strong></td>
+<td>发射每条异步指令的确切线程集合（单线程 <code>elect_sync</code>、整 Warp 32 lanes、整 Warpgroup 128 threads 或全 CTA）</td>
+<td>角色守卫条件必须精确匹配，且集合指令绝未被 lane/warp/wg 守卫意外窄化</td>
+</tr>
+<tr>
+<td><strong>Storage（存储）</strong></td>
+<td>每个 tile 在各阶段的物理驻留位置：GMEM、SMEM、TMEM 或寄存器（RMEM）</td>
+<td>TMEM 仅能经由 <code>tcgen05</code> 路径访问；TMA 仅接受兼容布局的 GMEM/SMEM</td>
+</tr>
+<tr>
+<td><strong>Handoff（交接）</strong></td>
+<td>Producer、Consumer、同步对象（<code>TMABar</code> / <code>TCGen05Bar</code> / <code>MBarrier</code>）、到达计数、相位（phase）及可见性栅栏/排空指令</td>
+<td><code>mbarrier_init</code> 位于角色分支之前；Arrive 计数与 Init 计数严格一致；Arrive/Wait 相位严格对齐</td>
+</tr>
+<tr>
+<td><strong>Lifetime（生命周期）</strong></td>
+<td>每个 SMEM/TMEM 槽位最早可被安全覆写、读回或 <code>dealloc</code> 的同步屏障点</td>
+<td>确认 TMA Store 排空（<code>wait_group</code>）后再复用 Dsmem；确认写回完成并 <code>cta_sync()</code> 后再 <code>tcgen05_dealloc</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="编译期失败速查表">编译期失败速查表</h3>
+<p>若连 CUDA 源码都未能生成，或生成代码中缺失关键指令，优先按编译期症状排除：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>编译现象</th>
+<th>典型根因</th>
+<th>首选排查动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>未知 TIRx API 或 <code>AttributeError</code></td>
+<td>安装的 <code>tvm_tirx</code> wheel 版本与教程源码不匹配</td>
+<td>打印 <code>tvm_tirx.__file__</code> 与 <code>__version__</code>，对照 TIRx 语言参考核对接口名</td>
+</tr>
+<tr>
+<td>不支持的分块操作（Unsupported tile op）</td>
+<td>所选 Target 或底层原语不支持该算子路径</td>
+<td>检查 <code>Tx.apply</code> 操作名与目标架构能力（本教程 <code>tcgen05</code> 路径要求 <code>sm_100a</code> Blackwell）</td>
+</tr>
+<tr>
+<td>缓冲区作用域不匹配（Buffer scope mismatch）</td>
+<td>Buffer 通过了不合法的硬件通路访问</td>
+<td>核对工作表 Storage 行：TMEM 必须走 <code>tcgen05</code>，TMA 必须满足 GMEM/SMEM 布局约束</td>
+</tr>
+<tr>
+<td>编译通过但生成代码缺少预期路径</td>
+<td>Lowering / Dispatch 未命中预期硬件模板</td>
+<td>在改算法前先检索生成 CUDA 中是否含 <code>tcgen05</code> 与 <code>cp.async.bulk.tensor</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="生成-cuda-逆向核对与-step-7-骨架解析">生成 CUDA 逆向核对与 Step 7 骨架解析</h2>
+<p>保存生成的 CUDA 代码并用 <code>grep</code> / <code>diff</code> 检查，远比反复盯看高层 Python 源码高效：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> pathlib <span class="hljs-keyword">import</span> Path
+
+cuda_source = ex.mod.imports[<span class="hljs-number">0</span>].inspect_source(<span class="hljs-string">&quot;cuda&quot;</span>)
+Path(<span class="hljs-string">&quot;artifacts&quot;</span>).mkdir(exist_ok=<span class="hljs-literal">True</span>)
+Path(<span class="hljs-string">&quot;artifacts/my_kernel.cu&quot;</span>).write_text(cuda_source, encoding=<span class="hljs-string">&quot;utf-8&quot;</span>)
+<span class="hljs-built_in">print</span>(cuda_source)
+</code></pre>
+<h3 id="tirx-角色谓词到生成-cuda-的位运算映射">TIRx 角色谓词到生成 CUDA 的位运算映射</h3>
+<p>阅读 <code>my_kernel.cu</code> 时，TIRx 中的逻辑角色会被降级为基于 <code>warp_id_in_cta</code> 和 <code>threadIdx.x</code> 的位运算表达式：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>TIRx 写法</th>
+<th>生成的 CUDA 表达式</th>
+<th>物理硬件语义与风险提示</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wg_id == 0</code></td>
+<td><code>(warp_id_in_cta &gt;&gt; 2) == 0</code></td>
+<td>Warpgroup 0（Warp 0–3，Threads 0–127），包含 CTA 线程 0</td>
+</tr>
+<tr>
+<td><code>wg_id == 1</code></td>
+<td><code>(warp_id_in_cta &gt;&gt; 2) == 1</code></td>
+<td>Warpgroup 1（Warp 4–7，Threads 128–255），<strong>不含 CTA 线程 0</strong></td>
+</tr>
+<tr>
+<td><code>warp_id == 0</code></td>
+<td><code>(warp_id_in_cta &amp; 3) == 0</code></td>
+<td>当前 Warpgroup 内的第 0 个 Warp（32 lanes）</td>
+</tr>
+<tr>
+<td><code>warp_id == 3</code></td>
+<td><code>(warp_id_in_cta &amp; 3) == 3</code></td>
+<td>当前 Warpgroup 内的第 3 个 Warp（32 lanes）</td>
+</tr>
+<tr>
+<td><code>lane_id == 0</code></td>
+<td><code>(((int)threadIdx.x) % 32) == 0</code></td>
+<td>当前 Warp 内的第 0 个 Lane（<strong>绝不可用于包住 warp 集合指令</strong>）</td>
+</tr>
+<tr>
+<td><code>.init()</code> 内部守卫</td>
+<td><code>((int)threadIdx.x) &lt; 1</code></td>
+<td><strong>仅 CTA 线程 0 执行</strong>（若外层有 <code>wg_id == 1</code>，交集为空！）</td>
+</tr>
+<tr>
+<td><code>elect_sync()</code></td>
+<td><code>tvm_builtin_elect_one_sync_op()</code></td>
+<td>硬件统一选举单线程谓词（PTX <code>elect.sync</code>），比 <code>lane_id == 0</code> 更适合单发射 TMA/MMA</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="生成-cuda-5-大关键词快速扫描表">生成 CUDA 5 大关键词快速扫描表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>扫描字符串</th>
+<th>必须满足的不变量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>if (threadIdx.x &lt; 1)</code></td>
+<td>单 CTA 线程守卫，通常包裹 <code>mbarrier_init</code>，外层不得有 <code>wg_id == 1</code> 等排斥线程 0 的分支</td>
+</tr>
+<tr>
+<td><code>mbarrier_init</code></td>
+<td>必须全部位于顶层、且在所有角色分支和第一次 <code>__syncthreads()</code> 之前执行</td>
+</tr>
+<tr>
+<td><code>tcgen05</code></td>
+<td>确认 MMA 与 TMEM 分配/加载/释放已成功降级为 Blackwell 张量核指令</td>
+</tr>
+<tr>
+<td><code>cp.async.bulk.tensor</code></td>
+<td>确认 GMEM↔SMEM 拷贝已成功降级为硬件 TMA 引擎指令</td>
+</tr>
+<tr>
+<td><code>__syncthreads();</code></td>
+<td>由 <code>T.cuda.cta_sync()</code> 生成的 CTA 级全员屏障；<strong>绝不可出现在任何 <code>wg_id</code> 分支内</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="step-7-参考骨架与-4-条结构不变量">Step 7 参考骨架与 4 条结构不变量</h3>
+<pre><code class="hljs language-text">// (1) Barrier inits: top level, CTA thread 0 only
+if (threadIdx.x &lt; 1) {
+  mbarrier_init(tma2mma[0..1], 1);
+  mbarrier_init(mma2tma[0..1], 1);
+  mbarrier_init(mma2ld, 1);
+  mbarrier_init(ld2mma, 128);   // arrived by all 128 WG0 threads
+}
+
+// (2) TMEM alloc: WG0 warp 0, all lanes of the issuing warp
+if (wg_id == 0 &amp;&amp; warp_id == 0) tcgen05_alloc(..., 512);
+
+// (3) Fences + __syncthreads, then phase init: producer=1, consumer=0
+
+// (4) Warp-specialized loop
+if (wg_id == 1 &amp;&amp; warp_id == 3 &amp;&amp; elect_sync) { /* TMA  */ while(valid){ ... next_tile(); } }
+if (wg_id == 1 &amp;&amp; warp_id == 0 &amp;&amp; elect_sync) { /* MMA  */ while(valid){ ... next_tile(); } }
+if (wg_id == 0)                                { /* WB   */ while(valid){ ... next_tile(); } }
+
+// (5) Cleanup: issuing warp, no lane guard
+__syncthreads();
+if (warp_id == 0) { tcgen05_relinquish_alloc_permit(); tcgen05_dealloc(..., 512); }
+</code></pre>
+<p>在动任何计算逻辑前，先对骨架核查 4 条铁律：</p>
+<ol>
+<li><strong>顶层初始化</strong>：所有 <code>mbarrier_init</code> 必须在 <code>(1)</code> 处顶层完成，并经 <code>(3)</code> 处 <code>__syncthreads()</code> 对全 CTA 可见。</li>
+<li><strong>Warp 级集合无 Lane 守卫</strong>：<code>tcgen05_alloc</code> 与 <code>tcgen05_dealloc</code> 只能有 warp 守卫，严禁出现 <code>lane_id == 0</code> 或 <code>elect_sync</code>——发射该指令的 Warp 中全部 32 个 lane 必须同步参与。</li>
+<li><strong>K 维步数守恒</strong>：TMA 生产者与 MMA 消费者的内层循环必须严格执行相同的 <code>K_TILES</code> 次迭代。</li>
+<li><strong>初始相位互补</strong>：Producer 初始相位必须为 <code>1</code>，Consumer 初始相位必须为 <code>0</code>。</li>
+</ol>
+<h2 id="深度剖析一warp-specialized-mbarrier-死锁根因矩阵">深度剖析一：Warp-Specialized <code>mbarrier</code> 死锁根因矩阵</h2>
+<p>Blackwell 异步屏障 <code>mbarrier</code> 是一个位于 Shared Memory 中的 64-bit 硬件状态对象，逻辑上由四元组维护：</p>
+<p>\[\mathcal{B} = \bigl(\text{phase} \in \{0,1\},\; \text{pending\_arrivals},\; \text{expected\_arrivals},\; \text{tx\_count}\bigr)\]</p>
+<p>其硬件状态转移规则非常严格：</p>
+<ul>
+<li><code>mbarrier_init(B, N)</code> 将状态置为 <code>(phase=0, pending=N, expected=N, tx_count=0)</code>。</li>
+<li>线程执行 <code>arrive</code> 使 <code>pending_arrivals</code> 减 $1$；<code>arrive_expect_tx(bytes)</code> 使 <code>pending_arrivals</code> 减 $1$ 且 <code>tx_count</code> 增加 <code>bytes</code>；TMA 引擎每写完字节便递减 <code>tx_count</code>；<code>tcgen05.commit</code> 在硬件 MMA 执行完毕后异步递减 <code>pending_arrivals</code>。</li>
+<li><strong>相位翻转条件（Phase Completion）</strong>：当且仅当两个计数器同时归零时，硬件自动原子翻转相位并重置到达计数：
+\[\bigl(\text{pending\_arrivals} == 0\bigr) \;\land\; \bigl(\text{tx\_count} == 0\bigr) \;\Longrightarrow\; \text{phase} \leftarrow \text{phase} \oplus 1,\quad \text{pending\_arrivals} \leftarrow \text{expected\_arrivals}\]</li>
+<li><code>mbarrier.try_wait.parity(B, expected_phase)</code> 在 $\mathcal{B}.\text{phase} == \text{expected\_phase}$ 时<strong>阻塞</strong>，直到硬件将 $\mathcal{B}.\text{phase}$ 翻转为 $\text{expected\_phase} \oplus 1$ 后立即返回。</li>
+</ul>
+<h3 id="三类异步屏障的硬件到达契约对比">三类异步屏障的硬件到达契约对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>屏障封装</th>
+<th>逻辑边</th>
+<th><code>init(count)</code></th>
+<th>完成信号来源（硬件机制）</th>
+<th>实际到达次数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TMABar</code></td>
+<td><code>tma -&gt; mma</code></td>
+<td><code>1</code></td>
+<td>选中的单线程生产者调用 <code>arrive(stage, bytes)</code> 注册期望字节数；TMA 硬件引擎传输完对应字节后清零 <code>tx_count</code></td>
+<td><code>1</code></td>
+</tr>
+<tr>
+<td><code>TCGen05Bar</code></td>
+<td><code>mma -&gt; tma</code>, <code>mma -&gt; ld</code></td>
+<td><code>1</code></td>
+<td>选中的单线程 MMA 发射者调用 <code>tcgen05.commit</code>；Tensor Core 流水线完成后由硬件异步回报 1 次到达</td>
+<td><code>1</code></td>
+</tr>
+<tr>
+<td><code>MBarrier</code></td>
+<td><code>ld -&gt; mma</code></td>
+<td><code>128</code></td>
+<td>写回 Warpgroup（WG0）的全部 128 个线程各自调用 <code>arrive</code></td>
+<td><code>128</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="warp-specialized-死锁根因矩阵root-cause-matrix">Warp-Specialized 死锁根因矩阵（Root-Cause Matrix）</h3>
+<p>只要上述四元组中任意一项契约违背，CTA 就会挂起直至驱动触发 watchdog timeout（报 <code>unspecified launch failure</code>）。下表按排查优先级给出完整根因矩阵：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>死锁根因类别</th>
+<th>触发机制（硬件状态视角）</th>
+<th>典型错误代码模式</th>
+<th>精准检测与修复手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>D1</strong></td>
+<td><strong>到达计数与初始化计数失配</strong></td>
+<td><code>expected_arrivals = 128</code>，但实际只有 1 个线程调用 <code>arrive</code>，<code>pending_arrivals</code> 永久停在 <code>127</code>，<code>phase</code> 永不翻转</td>
+<td><code>MBarrier.init(128)</code>，却将 <code>arrive</code> 放在 <code>if warp_id == 0: if lane_id == 0:</code> 内</td>
+<td>核对三类屏障契约表：WG0 全员到达用 <code>128</code>，单线程 TMA/MMA 代理用 <code>1</code></td>
+</tr>
+<tr>
+<td><strong>D2</strong></td>
+<td><strong>屏障初始化落入 <code>wg_id</code> 守卫内</strong></td>
+<td><code>.init()</code> 降级为 <code>if (threadIdx.x &lt; 1)</code>；由于 <code>threadIdx.x == 0</code> 恒属于 WG0，若外层包了 <code>if (wg_id == 1)</code>，条件交集为 $\emptyset$，<code>mbarrier</code> 内存为未初始化垃圾值</td>
+<td>在生产者分支 <code>if wg_id == 1:</code> 里调用 <code>bar.init(1)</code></td>
+<td>在生成 CUDA 中 <code>grep -B3 -A5 mbarrier_init</code>，确保位于所有 <code>wg_id</code> 分支之前的顶层</td>
+</tr>
+<tr>
+<td><strong>D3</strong></td>
+<td><strong><code>cta_sync()</code> 落入单个 Warpgroup 分支</strong></td>
+<td><code>T.cuda.cta_sync()</code> 编译为 <code>bar.sync 0</code>（<code>__syncthreads()</code>），硬件屏障计数器等待全 CTA（如 256 线程）；放在 <code>if wg_id == 0:</code> 内导致 WG1 永不到达</td>
+<td>在写回分支 <code>if wg_id == 0:</code> 内调用 <code>T.cuda.cta_sync()</code> 同步写回线程</td>
+<td>单个 Warpgroup 内部同步必须改用 <code>T.cuda.warpgroup_sync(10)</code>（命名屏障 ID 隔离）</td>
+</tr>
+<tr>
+<td><strong>D4</strong></td>
+<td><strong>消费者部分线程跳过 <code>tile_scheduler.next_tile()</code></strong></td>
+<td>调度器状态按线程私有寄存器维护；若 WG0 内部分线程提前 <code>break</code>/<code>continue</code> 跳过推进，其在后续迭代仍停留在旧 tile，与其余线程在 <code>ld2mma.arrive</code> 或 <code>warpgroup_sync</code> 处永久失步</td>
+<td>WG0 内部按条件提前退出 <code>while(valid)</code> 或仅由部分线程调用 <code>next_tile()</code></td>
+<td>保证 WG0 所有 128 个线程以完全一致的控制流执行 <code>while(valid)</code> 与 <code>next_tile()</code></td>
+</tr>
+<tr>
+<td><strong>D5</strong></td>
+<td><strong>TMA 与 MMA 的 <code>K_TILES</code> 迭代数不一致</strong></td>
+<td>例如 MMA 只做 <code>K_TILES - 1</code> 次，导致最后 1 个 stage 的 <code>tma2mma</code>/<code>mma2tma</code> 相位少翻转 1 次，跨入第 2 个 Outer Tile 后双方对同一槽位的相位预期相差 1 bit</td>
+<td>K 循环边界条件差 1（off-by-one）或提前退出</td>
+<td>确认生产者/消费者内层 K 循环次数严格相等；见下节相位状态机推导</td>
+</tr>
+<tr>
+<td><strong>D6</strong></td>
+<td><strong><code>PipelineState</code> 初始相位设置错误</strong></td>
+<td>硬件初始化后 <code>B.phase == 0</code>。Producer 在向空槽写数据前先等 <code>mma2tma</code>，必须以 <code>phase=1</code> 跳过首次阻塞；若误设为 <code>phase=0</code>，Producer 等 Consumer 释放、Consumer 等 Producer 写入，第 0 步即形成环状死锁</td>
+<td>Producer 与 Consumer 同时初始化 <code>phase = 0</code>（或双双为 <code>1</code>）</td>
+<td>严格遵循 <code>producer_phase = 1, consumer_phase = 0</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>下面用 SM 执行时序图直观展示 <strong>D3（<code>cta_sync</code> 误入 WG0 分支）</strong> 与 <strong>D1（<code>ld2mma</code> 到达不足）</strong> 在硬件上的卡死现场：</p>
+<pre><code class="hljs language-text">时间 ────────────────────────────────────────────────────────────────────────►
+WG1 (Warp 3 TMA):  [init?]──►[load K=0]──►[load K=1]──►[wait mma2tma]──► ... ──►[抵达末尾 __syncthreads()] ══ 永久阻塞!
+WG1 (Warp 0 MMA):  [init?]──►[wait tma2mma]──►[MMA K=0..K-1]──►[wait ld2mma(p=0)] ══ 若 D1: pending=127 永久阻塞!
+WG0 (128 threads): [tmem_alloc]──►[wait mma2ld]──►[WG0 内误调 __syncthreads() (D3)] ══ 等待 WG1 抵达, 永久阻塞!
+                                                    ▲
+                                                    └─ 全 CTA 256 线程中仅 128 线程到达 bar.sync 0
+</code></pre>
+<h2 id="深度剖析二相位失配phase-mismatch状态机追踪与调试">深度剖析二：相位失配（Phase-Mismatch）状态机追踪与调试</h2>
+<p>对于深度为 $S$ 的环形缓冲区（例如 Step 7 的双缓冲 $S=2$），每套缓冲槽对应两个方向的屏障数组：<code>tma2mma[0..S-1]</code> 与 <code>mma2tma[0..S-1]</code>。经过 $t$ 次推进后（$t = 0, 1, 2, \dots$），<code>PipelineState</code> 的槽位索引与相位满足封闭公式：</p>
+<p>\[\text{stage}(t) = t \bmod S, \qquad \text{phase}_{\text{cons}}(t) = \left\lfloor \frac{t}{S} \right\rfloor \bmod 2, \qquad \text{phase}_{\text{prod}}(t) = \left(\left\lfloor \frac{t}{S} \right\rfloor + 1\right) \bmod 2\]</p>
+<p><strong>核心硬件直觉</strong>：初始时所有 SMEM 槽位都是<strong>空的</strong>（可写、不可读），而硬件 <code>mbarrier_init</code> 统一把 <code>B.phase</code> 置为 <code>0</code>：</p>
+<ul>
+<li><strong>Producer 等 <code>mma2tma[s]</code></strong>：等待条件为“直到 <code>B.phase != expected_phase</code>”。因为第 1 轮（$t < S$）槽位本来就空，不需要等待 MMA 释放，所以令 $\text{phase}_{\text{prod}} = 1 \neq 0$，首次 <code>wait(mma2tma[s], 1)</code> <strong>立即放行</strong>！当 MMA 消费完第 1 轮后将 <code>mma2tma[s].phase</code> 翻转为 <code>1</code>；此时 Producer 绕回第 2 轮（$t \ge S$），$\text{phase}_{\text{prod}}$ 也已翻转为 <code>0</code>，只要 MMA 尚未释放（仍为 <code>0</code>）就会精确阻塞，MMA 释放翻成 <code>1</code> 后放行。</li>
+<li><strong>Consumer 等 <code>tma2mma[s]</code></strong>：第 1 轮槽位尚无数据，必须阻塞等待 TMA 填充，因此令 $\text{phase}_{\text{cons}} = 0 == \text{B.phase}$，首次 <code>wait(tma2mma[s], 0)</code> <strong>正确阻塞</strong>，直到 TMA 将 <code>tma2mma[s].phase</code> 翻转为 <code>1</code> 才放行。</li>
+</ul>
+<h3 id="双缓冲s2逐拍相位演化对照表">双缓冲（$S=2$）逐拍相位演化对照表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>迭代步 $t$</th>
+<th>槽位 $s=t \bmod 2$</th>
+<th>Producer <code>wait(mma2tma[s], p)</code></th>
+<th>实际 <code>mma2tma[s].phase</code></th>
+<th>行为判定</th>
+<th>Consumer <code>wait(tma2mma[s], p)</code></th>
+<th>实际 <code>tma2mma[s].phase</code></th>
+<th>行为判定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>$t=0$</td>
+<td><code>0</code></td>
+<td><code>p=1</code></td>
+<td>初始 <code>0</code></td>
+<td><code>0 != 1</code> 立即通过 -&gt; 发射 TMA</td>
+<td><code>p=0</code></td>
+<td>TMA 前 <code>0</code> -&gt; TMA 后 <code>1</code></td>
+<td>阻塞直至 TMA 完成</td>
+</tr>
+<tr>
+<td>$t=1$</td>
+<td><code>1</code></td>
+<td><code>p=1</code></td>
+<td>初始 <code>0</code></td>
+<td><code>0 != 1</code> 立即通过 -&gt; 发射 TMA</td>
+<td><code>p=0</code></td>
+<td>TMA 前 <code>0</code> -&gt; TMA 后 <code>1</code></td>
+<td>阻塞直至 TMA 完成</td>
+</tr>
+<tr>
+<td>$t=2$</td>
+<td><code>0</code></td>
+<td><code>p=0</code>（已翻转）</td>
+<td>等 MMA 完 $t=0$ 翻成 <code>1</code></td>
+<td>若 MMA 未完（仍 <code>0</code>）则阻塞！</td>
+<td><code>p=1</code>（已翻转）</td>
+<td>等 TMA 完 $t=2$ 翻成 <code>0</code></td>
+<td>若 TMA 未完（仍 <code>1</code>）则阻塞！</td>
+</tr>
+<tr>
+<td>$t=3$</td>
+<td><code>1</code></td>
+<td><code>p=0</code></td>
+<td>等 MMA 完 $t=1$ 翻成 <code>1</code></td>
+<td>若 MMA 未完（仍 <code>0</code>）则阻塞！</td>
+<td><code>p=1</code></td>
+<td>等 TMA 完 $t=3$ 翻成 <code>0</code></td>
+<td>若 TMA 未完（仍 <code>1</code>）则阻塞！</td>
+</tr>
+</tbody>
+</table></div>
+<details class="problem-details"><summary>深度推导：为什么 TMA 与 MMA 的 K_TILES 差 1 会在“第二个 Outer Tile”才死锁？</summary><div class="details-body"><p>假设双缓冲 $S=2$，真实 $K_{\text{TILES}} = 4$（$t \in \{0,1,2,3\}$），但 MMA 误写为执行 $K_{\text{TILES}} - 1 = 3$ 次（$t \in \{0,1,2\}$）：</p>
+<ol>
+<li><strong>Outer Tile 0 执行过程</strong>：
+<ul>
+<li>TMA 依次完成 $t=0,1,2,3$：
+<ul>
+<li><code>tma2mma[0]</code> 被 TMA 翻转 2 次（$t=0,2$）：相位 $0 \to 1 \to 0$；</li>
+<li><code>tma2mma[1]</code> 被 TMA 翻转 2 次（$t=1,3$）：相位 $0 \to 1 \to 0$；</li>
+<li>TMA 内部状态停在 <code>(stage=0, phase=1)</code>（因为 $\lfloor 4/2 \rfloor + 1 \equiv 1 \pmod 2$）。</li>
+</ul>
+</li>
+<li>MMA 仅完成 $t=0,1,2$（漏掉 $t=3$ 的 <code>stage=1</code>）：
+<ul>
+<li><code>mma2tma[0]</code> 被 MMA 翻转 2 次（$t=0,2$）：相位 $0 \to 1 \to 0$；</li>
+<li><code>mma2tma[1]</code> <strong>仅被 MMA 翻转 1 次</strong>（$t=1$）：相位停在 <strong><code>1</code></strong>（而不是 <code>0</code>）；</li>
+<li>MMA 内部状态停在 <code>(stage=1, phase=1)</code>（而不是 <code>(stage=0, phase=0)</code>）。</li>
+</ul>
+</li>
+<li>注意：Outer Tile 0 期间，TMA 在 $t=3$ 时等待 <code>mma2tma[1]</code> 期望相位 <code>0</code>，而此时 MMA 已完成 $t=1$ 将 <code>mma2tma[1]</code> 翻为 <code>1</code>，所以 <strong>Outer Tile 0 竟然顺利跑完，没有卡死</strong>！</li>
+</ul>
+</li>
+<li><strong>进入 Outer Tile 1（立刻暴雷）</strong>：
+<ul>
+<li>如果两者在 Outer Tile 之间<strong>连续沿用</strong> <code>PipelineState</code>：TMA 准备写 <code>stage=0</code>，但 MMA 准备读 <code>stage=1</code>——两者错位 1 个槽位；而且当 TMA 推进到 <code>stage=1</code> 等待 <code>mma2tma[1]</code>（期望相位 <code>1</code>）时，硬件上的 <code>mma2tma[1].phase</code> 恰好停留在 <strong><code>1</code></strong>，条件 <code>1 == 1</code> 触发永久阻塞！</li>
+<li>如果代码在每个 Outer Tile 开头<strong>强行重置</strong> <code>stage=0, phase=1/0</code> 却没有重新初始化硬件 <code>mbarrier</code>：此时 <code>mma2tma[1].phase == 1</code> 而重置后的 Producer 期望 <code>phase=1</code>，硬件相位与软件状态彻底脱钩，第二个 Outer Tile 同样直接死锁！</li>
+</ul>
+</li>
+</ol>
+<p><strong>工程结论</strong>：Persistent Kernel 中，跨 Outer Tile 必须保持 <code>PipelineState</code> 连续推进（绝不可在未 <code>mbarrier_init</code> 的情况下手动把软件 <code>phase</code> 强行归零），且 Producer/Consumer 在每个 Outer Tile 内消耗的 stage 次数必须严格相等。</p>
+</div></details>
+<h2 id="崩溃上下文污染与计算结果错误的硬件内存序分析">崩溃、上下文污染与计算结果错误的硬件内存序分析</h2>
+<h3 id="故障现象总控速查表symptom-map">故障现象总控速查表（Symptom Map）</h3>
+<p>先按宏观症状归类，将其作为线索锁定排查面，切忌直接盲猜：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>现象线索</th>
+<th>首要嫌疑类别</th>
+<th>第一步验证对象</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>内核卡死后驱动报 <code>unspecified launch failure</code></td>
+<td><strong>死锁</strong></td>
+<td>屏障 <code>init</code> 位置、到达计数、<code>cta_sync()</code> 位置、<code>next_tile()</code> 参与线程</td>
+</tr>
+<tr>
+<td>非法内存访问、XID 错误，或后续 <code>torch.randn</code> 等无关调用持续报错</td>
+<td><strong>崩溃 / 上下文污染</strong></td>
+<td><strong>立刻重启 Python</strong>，再查指针范围、存储生命周期与集合操作参与度</td>
+</tr>
+<tr>
+<td>输出矩阵按 128 行或分块尺寸呈整条条纹（stripe）出错</td>
+<td><strong>同步竞态或分块索引错位</strong></td>
+<td>Producer/Consumer 相位、tile scheduler 推进逻辑、各 warpgroup 负责的行条纹归属</td>
+</tr>
+<tr>
+<td>出现 <code>NaN</code> 或极端离谱值</td>
+<td><strong>描述符 / 操作数 / 累加器未初始化</strong></td>
+<td>SMEM/TMEM descriptor 配置、swizzle 布局、首次 MMA 的累加器清零标志</td>
+</tr>
+<tr>
+<td>数值有限，但呈现规律性错数</td>
+<td><strong>数据陈旧或部分可见</strong></td>
+<td>缺失 <code>fence.proxy_async</code>、缺失 TMA Store 排空、缺失 <code>fence.after_thread_sync()</code> 或提前复用 SMEM</td>
+</tr>
+<tr>
+<td>数值全对，但远达不到预期 TFLOPS</td>
+<td><strong>降级失败或资源瓶颈</strong></td>
+<td>生成 CUDA 是否含 <code>tcgen05</code>/<code>cp.async.bulk.tensor</code>、流水线深度、occupancy 与 register spill</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="崩溃与内存越界crashes-amp-context-poisoning的-4-大高频陷阱">崩溃与内存越界（Crashes &amp; Context Poisoning）的 4 大高频陷阱</h3>
+<ol>
+<li><strong><code>pool.alloc</code> 晚于 <code>pool.commit()</code></strong>：在 TIRx 共享内存池管理中，屏障封装对象内部会自动调用 <code>alloc</code>。如果顺序写错会导致地址布局损坏或运行时越界。必须严格遵守 5 步分配顺序：<pre><code class="hljs language-text">tmem_addr ─► barrier wrappers ─► move_base_to(1024) ─► Asmem / Bsmem / Dsmem ─► commit()
+</code></pre>
+</li>
+<li><strong><code>tcgen05.alloc</code> / <code>tcgen05.dealloc</code> 误加 Lane 守卫</strong>：TMEM 的动态分配与释放是 <strong>Warp 级集合指令</strong>，要求发射 Warp 的全部 32 条 lane 共同参与。如果写成 <code>if lane_id == 0:</code>，仅单线程执行会导致未定义行为（轻则崩溃，重则触发硬件 XID 污染整卡上下文）。</li>
+<li><strong><code>tcgen05.dealloc</code> 前缺失 <code>cta_sync()</code></strong>：若发射释放指令的 Warp 提前执行 <code>tcgen05_dealloc</code>，而 WG0 写回线程尚未完成 <code>tcgen05.ld</code> 读取，会立刻触发非法 TMEM 访存崩溃。</li>
+<li><strong>GMEM / SMEM 越界访问</strong>：先将问题规模缩小至<strong>单个 tile</strong>，逐项核查调度器输出的 <code>m_idx</code> / <code>n_idx</code>，并确认输入张量形状是否为内核 tile 或 cluster tile 尺寸的整数倍。</li>
+</ol>
+<h3 id="计算结果错误blackwell-三大异步内存序与代理栅栏模型">计算结果错误：Blackwell 三大异步内存序与代理栅栏模型</h3>
+<p>在 Blackwell 上，普通线程（Generic Proxy）、TMA 引擎（Async Proxy）与 Tensor Core / TMEM（<code>tcgen05</code> Async Pipeline）属于<strong>不同的硬件内存代理（Memory Proxy）</strong>。控制流上的屏障完成信号<strong>并不自动等价于跨代理的数据可见性</strong>！以下 5 类错误几乎覆盖了所有“不死锁但算错数”的根因：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>错数根因</th>
+<th>底层硬件机理</th>
+<th>典型数据破坏表现</th>
+<th>正确写法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>tcgen05.commit</code> 写在 <code>elect_sync</code> 之外</strong></td>
+<td>Warp 内全部 32 条 lane 都发射了 commit；除发射 MMA 的那条 lane 外，其余 31 条 lane 创建的是<strong>空 commit group</strong>，它们会瞬间回报到达并翻转 <code>mma2tma</code>！TMA 随即覆盖正在被 MMA 读取的 SMEM</td>
+<td>规律性错数或整块污染</td>
+<td>将 <code>tcgen05.commit</code> 严格置于同一 <code>elect_sync</code> 守卫内部</td>
+</tr>
+<tr>
+<td><strong>TMA Store 前缺失 <code>fence.proxy_async(&quot;shared::cta&quot;)</code></strong></td>
+<td>普通写回线程通过 Generic Proxy 写 <code>Dsmem</code>，TMA Store 引擎通过 Async Proxy 读 <code>Dsmem</code>；缺少代理栅栏时，TMA 可能读到未刷新出线程写缓冲的旧值</td>
+<td>有限但呈规律性错数（部分旧 tile 残留）</td>
+<td>在写完 <code>Dsmem</code> 后、发射 TMA Store 前插入 <code>fence.proxy_async(&quot;shared::cta&quot;)</code></td>
+</tr>
+<tr>
+<td><strong>TMA Store 后缺失 <code>commit_group</code> + <code>wait_group.read(0)</code></strong></td>
+<td>TMA Store 是异步读出 <code>Dsmem</code> 写往 GMEM 的；若不等待其完成读取，下一个 tile 的写回就会提前覆写 <code>Dsmem</code></td>
+<td>多 tile 时错数；持久化内核在 <code>1024x1024</code> 偶发失败（大 shape 下长 K-loop 掩盖了竞态）</td>
+<td>在复用 <code>Dsmem</code> 前配对调用 <code>T.ptx.cp.async_.bulk.commit_group()</code> 与 <code>T.ptx.cp.async_.bulk.wait_group.read(0)</code></td>
+</tr>
+<tr>
+<td><strong>持久化内核在 <code>1024x1024</code> 间歇性错数</strong></td>
+<td>当 $K$ 很大时，下一 tile 的计算耗时远超 TMA Store 排空耗时，竞态被时间掩盖；当尺寸缩至 <code>1024x1024</code> 时 K-loop 极短，Dsmem 覆写竞态与 tile 间相位错位立刻暴露</td>
+<td>小尺寸偶发错数、大尺寸偶尔通过</td>
+<td>用 <code>1024x1024</code> 反复压力测试；核查 tile 间相位延续/重置与 TMA Store drain</td>
+</tr>
+<tr>
+<td><strong>MMA 完成与 <code>tcgen05.ld</code> 间缺失 <code>fence.after_thread_sync()</code></strong></td>
+<td><code>mma2ld.wait</code> 仅完成控制流上的跨线程同步通知；Blackwell <code>tcgen05</code> 内存模型要求新线程在发起 <code>tcgen05.ld</code> 读 TMEM 前，显式建立跨线程完成事件到 TMEM 加载的排序边</td>
+<td>读回未完成的 TMEM 脏数据或部分行错乱</td>
+<td>紧跟在 <code>mma2ld.wait</code> 之后立即插入 <code>T.ptx.tcgen05.fence__after_thread_sync()</code></td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>栅栏不可互换原则</strong>：<code>T.ptx.tcgen05.fence__after_thread_sync()</code> 是 <code>tcgen05</code> 专属的跨线程 TMEM 读排序规则——它<strong>既不等待 TMA 加载</strong>（需靠 <code>TMABar</code>），<strong>也不会让普通线程写入 SMEM 的数据对 TMA 引擎可见</strong>（需靠 <code>fence.proxy_async(&quot;shared::cta&quot;)</code>）。三套同步/栅栏协议各司其职，缺一不可。</p>
+</div>
+<h2 id="深度剖析三compute-sanitizer-实战调试工作流">深度剖析三：Compute Sanitizer 实战调试工作流</h2>
+<p>当肉眼核对 <code>inspect_source(&quot;cuda&quot;)</code> 仍无法定位偶发错数、隐蔽越界或复杂分支死锁时，NVIDIA <strong>Compute Sanitizer</strong> 是最权威的硬件级动态插桩诊断工具。针对 Blackwell Warp-Specialized 内核，必须遵循“<strong>先缩最小复现 shape，再按症状选对子工具</strong>”的原则（动态插桩会带来 10x–50x 开销，切勿直接对大矩阵运行）。</p>
+<h3 id="四大子工具职责与精准命令行模板">四大子工具职责与精准命令行模板</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>子工具</th>
+<th>核心捕获能力</th>
+<th>面向 Warp-Specialized 内核的典型命中场景</th>
+<th>实战命令模板</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>memcheck</code></strong></td>
+<td>越界读写（GMEM/SMEM）、未对齐访问、非法地址、CUDA API 错误</td>
+<td><code>pool.alloc</code>/<code>commit</code> 顺序错乱导致 SMEM 越界、<code>m_idx</code>/<code>n_idx</code> 越界、非 tile 整数倍形状越界、释放后访问</td>
+<td><code>compute-sanitizer --tool memcheck --report-api-errors all --launch-timeout 30 python test_min.py</code></td>
+</tr>
+<tr>
+<td><strong><code>synccheck</code></strong></td>
+<td>线程分歧同步违规（Divergent <code>bar.sync</code> / warp collective 违规）</td>
+<td><strong>一枪命中 D3</strong>（<code>__syncthreads()</code> 落入 <code>wg_id == 0</code> 分支）以及 <strong><code>tcgen05.alloc/dealloc</code> 被 <code>lane_id == 0</code> 窄化</strong>等集合指令违规</td>
+<td><code>compute-sanitizer --tool synccheck --launch-timeout 30 python test_min.py</code></td>
+</tr>
+<tr>
+<td><strong><code>racecheck</code></strong></td>
+<td>SMEM 的 RAW / WAR / WAW 数据竞争（Hazard）</td>
+<td>TMA 提前覆写 MMA 在读的 SMEM（如 <code>tcgen05.commit</code> 漏掉 <code>elect_sync</code>）、Dsmem 未排空就被下一 tile 覆写、缺失 <code>warpgroup_sync</code></td>
+<td><code>compute-sanitizer --tool racecheck --racecheck-report hazard python test_min.py</code></td>
+</tr>
+<tr>
+<td><strong><code>initcheck</code></strong></td>
+<td>读取未初始化的 GMEM / SMEM 区域</td>
+<td><code>NaN</code> 排障：SMEM descriptor 偏移指到未填充区、累加器未初始化、或 <code>mbarrier_init</code> 被跳过后直接访问</td>
+<td><code>compute-sanitizer --tool initcheck --track-unused-memory no python test_min.py</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="结合源码行号定位的完整工作流">结合源码行号定位的完整工作流</h3>
+<ol>
+<li><strong>导出并保留调试符号</strong>：在运行 Sanitizer 前，先保存 <code>artifacts/my_kernel.cu</code> 并将复现脚本缩至最小 shape（例如 1×1 tile 或 <code>256x256x128</code> 规模，若排查 persistent race 则用 <code>1024x1024</code> 并固定单次迭代）。</li>
+<li><strong>分诊触发顺序</strong>：
+<ul>
+<li><strong>遇到崩溃 / XID / 上下文污染</strong>：先跑 <code>memcheck</code> + <code>synccheck</code>（二者能快速暴露越界地址与非法窄化的集合指令）。</li>
+<li><strong>遇到死锁（Hang）</strong>：优先跑 <code>synccheck</code> 排除分支内 <code>__syncthreads()</code>；若 <code>synccheck</code> 无报错，则死锁大概率在 <code>mbarrier</code> 相位或到达计数上——此时直接核对 <code>artifacts/my_kernel.cu</code> 中的 <code>mbarrier_init</code> 计数、位置及 <code>PipelineState</code> 相位，或在最小单 CTA 用例中仅由单线程（<code>if (threadIdx.x == 0)</code> / 各角色 <code>elect_sync</code> 线程）在 <code>wait</code> 前后打印 <code>(role, tile_idx, k, stage, phase)</code> 即可秒级锁定卡死在哪一条 <code>wait</code>。</li>
+<li><strong>遇到偶发错数 / <code>NaN</code></strong>：先后运行 <code>initcheck</code>（排除未初始化读取）与 <code>racecheck</code>（抓取 SMEM hazard 报告）。</li>
+</ul>
+</li>
+<li><strong>理解 Sanitizer 对异步硬件引擎的边界</strong>：
+<ul>
+<li><code>racecheck</code> 对普通线程的 SMEM 读写检测极准，但对于纯硬件异步代理（TMA 引擎的 Async Proxy 写入、Tensor Core 对 TMEM 的读写）可能存在部分可见性盲区或需要最新 CUDA Toolkit（12.8+ 适配 <code>sm_100a</code>）支持。因此，<strong>Compute Sanitizer 必须与“四维交接工作表 + <code>inspect_source(&quot;cuda&quot;)</code> 静态核对”双管齐下</strong>，不可单凭 <code>racecheck</code> 报 0 hazard 就断定没有缺失 <code>fence.proxy_async</code> 或 <code>fence.after_thread_sync()</code>。</li>
+</ul>
+</li>
+</ol>
+<h2 id="正确但性能不达预期correct-but-slow排查">正确但性能不达预期（Correct but Slow）排查</h2>
+<p>通过全部正确性测试后，若吞吐远低于预期，仍沿用“先看生成 CUDA、再看流水线与资源”的同一套闭环：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>性能症状</th>
+<th>典型根因</th>
+<th>首选检查项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生成的 CUDA 中没有 <code>cp.async.bulk.tensor</code></td>
+<td>拷贝未降级为硬件 TMA，退化为普通线程拷贝</td>
+<td>检查 TMA 的 <code>Tx.apply</code> 操作、目标架构能力（<code>sm_100a</code>）与操作数布局</td>
+</tr>
+<tr>
+<td>生成的 CUDA 中没有 <code>tcgen05</code> 路径</td>
+<td>MMA 未降级为 Blackwell Tensor Core 指令</td>
+<td>检查 <code>tcgen05</code> 的 <code>Tx.apply</code> 操作、目标架构能力与操作数布局</td>
+</tr>
+<tr>
+<td>TMA 与 MMA 未形成重叠执行</td>
+<td>流水线过浅（如单缓冲），或 wait/arrive 顺序将生产者与消费者串行化</td>
+<td>直接检查生成 CUDA 中 <code>wait</code> / <code>arrive</code> / <code>advance</code> 的先后排布</td>
+</tr>
+<tr>
+<td>小尺寸表现正常，大尺寸吞吐崩塌</td>
+<td>寄存器溢出（register spill）、占用率不足或暂存缓冲区（staging-buffer）压力过大</td>
+<td>查看编译器资源报告（寄存器数/SMEM 用量）；尝试减小 tile 尺寸、采用分块写回（chunk writeback）或适当降低流水线深度</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="提交高质量-issue-清单">提交高质量 Issue 清单</h2>
+<p>如果经过上述全部流程仍确认是编译器或底层框架缺陷，请在向 <a href="https://github.com/apache/tvm/issues">Apache TVM GitHub 仓库</a> 提交 Issue 前精简复现，并完整附上以下 5 项：</p>
+<ol>
+<li><code>tvm_tirx.__file__</code>、<code>tvm_tirx.__version__</code> 输出以及 GPU 设备名与 Compute Capability；</li>
+<li>能够稳定复现故障的最小张量形状；</li>
+<li>明确的故障分类：编译期失败、死锁、崩溃、结果错误，还是结果正确但性能偏慢；</li>
+<li>最小可复现内核（或 Notebook 单元格）及其对应的正确性校验代码；</li>
+<li>保存的 <code>inspect_source(&quot;cuda&quot;)</code> 完整输出，或清晰展示可疑角色守卫、屏障调用、指令降级路径的最小代码片段。</li>
+</ol>
+<hr>
+<h2 id="工程自测与深度思考">工程自测与深度思考</h2>
+<details class="problem-details"><summary>自测题 1：为什么把 MBarrier.init(128) 放进 if wg_id == 1: 分支会导致全 CTA 死锁？生成 CUDA 中会看到什么？</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<ol>
+<li>在 TIRx 降级规则中，所有 <code>.init()</code> 调用内部都会自动包一层单 CTA 线程守卫 <code>if (((int)threadIdx.x) &lt; 1)</code>，即<strong>仅由 CTA 的 0 号线程执行初始化</strong>。</li>
+<li>而 <code>wg_id == 1</code> 会被降级为 <code>(warp_id_in_cta &gt;&gt; 2) == 1</code>，覆盖的是 Warp 4–7（即 <code>threadIdx.x</code> 落在 $[128, 255]$）。</li>
+<li>嵌套后的实际生成代码等价于：<pre><code class="hljs">if ((warp_id_in_cta &gt;&gt; 2) == 1) {
+  if (((int)threadIdx.x) &lt; 1) {
+    mbarrier_init(...); // 不可达代码（dead code）！
+  }
+}
+</code></pre>
+两个条件互斥，CTA 中<strong>没有任何线程</strong>会执行 <code>mbarrier_init</code>。共享内存中对应的 64-bit 槽位保持未初始化状态，随后任意线程调用 <code>arrive</code> 或 <code>wait</code> 都会产生未定义行为或直接永久挂起。因此所有屏障初始化必须放在顶层作用域（位于全部 <code>wg_id</code> 分支之前）。</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 2：为什么在 mma2ld.wait 返回之后，写回线程仍必须调用 T.ptx.tcgen05.fence__after_thread_sync()？它能替代 fence.proxy_async(&quot;shared::cta&quot;) 吗？</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<ol>
+<li><strong>为什么必须调用</strong>：<code>mma2ld</code> 屏障由 MMA 线程（WG1 Warp 0）通过 <code>tcgen05.commit</code> 提交、由写回线程（WG0）通过 <code>wait</code> 等待。<code>mma2ld.wait</code> 的返回仅保证了<strong>跨线程的同步控制点</strong>已建立，但在 Blackwell <code>tcgen05</code> 弱内存序模型中，消费 TMEM 的线程与发射 MMA 的线程属于不同线程，硬件要求消费线程在发射 <code>tcgen05.ld</code> 之前执行 <code>tcgen05.fence::after_thread_sync</code>，以将本线程后续的 TMEM 读取严格排序在跨线程完成同步之后，确保读到最新的累加结果。</li>
+<li><strong>为什么不能替代其他协议</strong>：
+<ul>
+<li>它<strong>不替代 <code>fence.proxy_async(&quot;shared::cta&quot;)</code></strong>：后者解决的是写回线程通过 Generic Proxy 写入 <code>Dsmem</code> 后，让 TMA Store 的 Async Proxy 看到这份 SMEM 数据的跨代理可见性问题。</li>
+<li>它<strong>不替代 <code>TMABar</code> 或 <code>cp.async.bulk.wait_group.read(0)</code></strong>：前两者分别负责等待 TMA Load 写入 SMEM 完成，以及等待 TMA Store 从 Dsmem 读出排空完成。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 3：某持久化 GEMM 内核在 4096x4096x4096 下 10 次运行全对，但在 1024x1024x1024 下偶尔出现部分 tile 数值错误。请给出最可能的两类根因与验证方案。</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<ol>
+<li><strong>为什么大尺寸“掩盖”了 Bug</strong>：在 <code>4096x4096x4096</code> 下，每个输出 tile 的 K 维迭代次数是 <code>1024x1024x1024</code> 的 4 倍，主循环计算耗时大幅拉长，足以让上一个输出 tile 的异步写回（TMA Store）在下一个 tile 再次写入 <code>Dsmem</code> 之前自然排空，从而掩盖了本就存在的竞态。</li>
+<li><strong>两类首要嫌疑根因</strong>：
+<ul>
+<li><strong>缺失 TMA Store 排空（Drain）</strong>：写回路径在发射 TMA Store 之后缺少 <code>T.ptx.cp.async_.bulk.commit_group()</code> 与 <code>T.ptx.cp.async_.bulk.wait_group.read(0)</code>（或位置晚于下一次 <code>Dsmem</code> 写入），导致短 K-loop 场景下下一个 tile 提前覆写了 TMA 正在读取的 <code>Dsmem</code>。</li>
+<li><strong>跨 Outer Tile 相位管理失当</strong>：Persistent Kernel 在切换 tile 时未正确延续/对齐 <code>PipelineState</code> 相位，或 <code>tcgen05.commit</code> 误放在 <code>elect_sync</code> 之外导致 31 个空 commit 提前翻转了 <code>mma2tma</code>。</li>
+</ul>
+</li>
+<li><strong>验证方案</strong>：固定 <code>1024x1024x1024</code>（甚至更小如 <code>256x256x128</code> 多 tile 场景），先导出 <code>inspect_source(&quot;cuda&quot;)</code> 核对 <code>cp.async.bulk.commit_group</code>/<code>wait_group</code> 及 <code>elect_sync</code> 守卫范围，再运行 <code>compute-sanitizer --tool racecheck --racecheck-report hazard</code> 捕获 SMEM 覆写竞争。</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../appendix-benchmarking/"><span class="pager-dir">← 上一章 (App A)</span><span class="pager-title">附录 A：基准测试与剖析</span></a>
+        <a class="pager-card next" href="../appendix-tirx-reference/"><span class="pager-dir">下一章 (App C) →</span><span class="pager-title">附录 C：TIRx 语言参考</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#调试前置检查与-8-步标准工作流">调试前置检查与 8 步标准工作流</a></li><li class="toc-h3"><a href="#8-步标准定位闭环">8 步标准定位闭环</a></li><li class="toc-h2"><a href="#四维数据交接工作表data-handoff-worksheet">四维数据交接工作表（Data Handoff Worksheet）</a></li><li class="toc-h3"><a href="#编译期失败速查表">编译期失败速查表</a></li><li class="toc-h2"><a href="#生成-cuda-逆向核对与-step-7-骨架解析">生成 CUDA 逆向核对与 Step 7 骨架解析</a></li><li class="toc-h3"><a href="#tirx-角色谓词到生成-cuda-的位运算映射">TIRx 角色谓词到生成 CUDA 的位运算映射</a></li><li class="toc-h3"><a href="#生成-cuda-5-大关键词快速扫描表">生成 CUDA 5 大关键词快速扫描表</a></li><li class="toc-h3"><a href="#step-7-参考骨架与-4-条结构不变量">Step 7 参考骨架与 4 条结构不变量</a></li><li class="toc-h2"><a href="#深度剖析一warp-specialized-mbarrier-死锁根因矩阵">深度剖析一：Warp-Specialized mbarrier 死锁根因矩阵</a></li><li class="toc-h3"><a href="#三类异步屏障的硬件到达契约对比">三类异步屏障的硬件到达契约对比</a></li><li class="toc-h3"><a href="#warp-specialized-死锁根因矩阵root-cause-matrix">Warp-Specialized 死锁根因矩阵（Root-Cause Matrix）</a></li><li class="toc-h2"><a href="#深度剖析二相位失配phase-mismatch状态机追踪与调试">深度剖析二：相位失配（Phase-Mismatch）状态机追踪与调试</a></li><li class="toc-h3"><a href="#双缓冲s2逐拍相位演化对照表">双缓冲（$S=2$）逐拍相位演化对照表</a></li><li class="toc-h2"><a href="#崩溃上下文污染与计算结果错误的硬件内存序分析">崩溃、上下文污染与计算结果错误的硬件内存序分析</a></li><li class="toc-h3"><a href="#故障现象总控速查表symptom-map">故障现象总控速查表（Symptom Map）</a></li><li class="toc-h3"><a href="#崩溃与内存越界crashes-amp-context-poisoning的-4-大高频陷阱">崩溃与内存越界（Crashes &amp;amp; Context Poisoning）的 4 大高频陷阱</a></li><li class="toc-h3"><a href="#计算结果错误blackwell-三大异步内存序与代理栅栏模型">计算结果错误：Blackwell 三大异步内存序与代理栅栏模型</a></li><li class="toc-h2"><a href="#深度剖析三compute-sanitizer-实战调试工作流">深度剖析三：Compute Sanitizer 实战调试工作流</a></li><li class="toc-h3"><a href="#四大子工具职责与精准命令行模板">四大子工具职责与精准命令行模板</a></li><li class="toc-h3"><a href="#结合源码行号定位的完整工作流">结合源码行号定位的完整工作流</a></li><li class="toc-h2"><a href="#正确但性能不达预期correct-but-slow排查">正确但性能不达预期（Correct but Slow）排查</a></li><li class="toc-h2"><a href="#提交高质量-issue-清单">提交高质量 Issue 清单</a></li><li class="toc-h2"><a href="#工程自测与深度思考">工程自测与深度思考</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

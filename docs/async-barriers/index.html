@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 8 章：异步屏障（mbarrier）与生产者-消费者流水线同步 · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="Phase 翻转、Expected Bytes 计数、Cluster 跨 CTA 到达与无锁环形队列" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/async-barriers/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link active" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 8 · 完整译文版</div>
+        <h1 class="chapter-title">第 8 章：异步屏障（mbarrier）与生产者-消费者流水线同步</h1>
+        <p class="chapter-subtitle">Phase 翻转、Expected Bytes 计数、Cluster 跨 CTA 到达与无锁环形队列</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/async-barriers/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>本章概览</strong></p>
+<ul>
+<li>发射一条 TMA 或 Tensor Core 指令仅仅是<strong>启动</strong>了一次异步操作。消费者在读取结果或复用资源之前，必须等待对应的完成信号。</li>
+<li><code>mbarrier</code> 将生产者的 <code>arrive</code>（到达）与消费者的 <code>wait</code>（等待）解耦。它将普通线程的到达事件与硬件完成通知统一起来；对于 TMA，它还会同时追踪仍在传输途中的字节数。</li>
+<li>多阶段流水线通常使用 <code>full</code> 屏障来通知某个阶段的数据已经就绪，并使用 <code>empty</code> 屏障来归还该阶段的缓冲区。屏障通过相位（phase）得以循环复用，因此 Kernel 需要追踪相位奇偶性（phase parity）以区分相邻的两次使用。</li>
+</ul>
+</div>
+<p>前面关于 TMA 和 Blackwell Tensor Core 的章节介绍了两类异步操作。在这两种情形中，线程发射一条指令后，硬件会独立继续执行数据搬运或矩阵乘累加，发射线程无需原地阻塞等待。</p>
+<p>以一次 TMA 加载为例。程序顺序（program order）可以表明 TMA 指令在 MMA 读取 SMEM Tile 之前就已经发射，但这仅能证明传输<strong>开始</strong>得更早，而不能证明传输已经<strong>完成</strong>。如果 TMA 仍在向该 Tile 写入数据，MMA 就可能读到不完整的数据。同样的问题也出现在 <code>tcgen05.mma</code> 与 Epilogue 之间：在 Tensor Core 完成写入之前，Epilogue 绝不能读取 TMEM 中的累加器。</p>
+<p>这类数据交接需要显式的完成信号。生产者在工作完成时上报信号，消费者在读取数据或复用资源前等待该信号。承载这一信号的硬件对象便是 <code>mbarrier</code>。</p>
+<h2 id="mbarrier"><code>mbarrier</code></h2>
+<p><code>mbarrier</code> 是内存屏障（memory barrier）的简称。它是存储在共享内存（shared memory）中的硬件同步对象，其内部位编码对用户不透明。要理解它的行为，只需追踪<strong>到达计数器（arrival counter）</strong>与<strong>相位（phase）</strong>即可。到达计数器表示当前轮次中还缺少多少次到达；相位用于标识当前轮次。在基于奇偶性的等待机制中，Kernel 只需追踪 <code>phase % 2</code>，即一个取值为 0 或 1 的状态，称为<strong>相位奇偶性（phase parity）</strong>。对于 TMA 加载，屏障还会维护一个 <code>tx-count</code>（传输字节计数），用来追踪尚未传输完成的字节数。</p>
+<div class="callout"><p><strong>结构拆解：<code>mbarrier</code> 内部状态与核心操作</strong>（原版交互演示：<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/mbarrier_mechanism.html">mbarrier_mechanism.html ↗</a>）</p>
+<p>一个位于共享内存中的 64 位 <code>mbarrier</code> 对象在概念上包含四个字段：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义与作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>phase parity</code></td>
+<td>当前相位的奇偶性（0 或 1）。每当屏障向前推进一个相位时在 0 与 1 之间翻转。</td>
+</tr>
+<tr>
+<td><code>pending arrival count</code></td>
+<td>当前相位完成前仍需等待的到达次数。</td>
+</tr>
+<tr>
+<td><code>expected arrival count</code></td>
+<td>每个相位总共期望的到达次数，在 <code>init</code> 时设定，相位推进时用于自动重置 <code>pending arrival count</code>。</td>
+</tr>
+<tr>
+<td><code>tx-count</code></td>
+<td>尚未完成的异步传输字节数。<code>arrive.expect_tx</code> 会增加该计数；硬件在传输完成时通过 <code>complete_tx</code> 扣减该计数。</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>核心操作语义：</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>指令 / 原语</th>
+<th>角色</th>
+<th>对 <code>mbarrier</code> 状态的影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mbarrier.init</code></td>
+<td>初始化（setup）</td>
+<td>设定每相位期望到达数：<code>phase = 0</code>、<code>expected_arrival_count = count</code>、<code>pending_arrival_count = count</code>、<code>tx_count = 0</code></td>
+</tr>
+<tr>
+<td><code>mbarrier.arrive</code></td>
+<td>生产者（producer）</td>
+<td>线程向屏障报告一次到达：<code>pending_arrival_count -= 1</code></td>
+</tr>
+<tr>
+<td><code>mbarrier.arrive.expect_tx</code></td>
+<td>参与者（participant）</td>
+<td>到达并声明预期的异步传输字节数：<code>pending_arrival_count -= 1</code>、<code>tx_count += byte_count</code></td>
+</tr>
+<tr>
+<td><code>tcgen05.commit</code></td>
+<td>生产者（producer）</td>
+<td>追踪该线程此前发射的异步 tcgen05 操作；待其全部完成后，由硬件系统自动执行一次 <code>arrive(count=1)</code></td>
+</tr>
+<tr>
+<td><code>T.cuda.mbarrier_wait</code></td>
+<td>消费者（consumer）</td>
+<td>等待指定相位完成；不修改屏障状态，内部自动重试轮询并在相位完成后返回</td>
+</tr>
+</tbody>
+</table></div>
+</div>
+<p><em>关注上述每个字段在屏障状态中的角色。</em></p>
+<p>使用 <code>mbarrier</code> 前必须先对其进行初始化。在 <code>init</code> 阶段，Kernel 指定每个相位期望的到达次数。屏障从相位 0（phase 0）开始，其待到达计数（pending arrival count）被置为期望到达数（expected arrival count），进入等待相关生产者或资源使用者报告完成的状态。</p>
+<p>每一次到达都会减少屏障仍在等待的工作量。Kernel 中的不同参与者通过不同方式报告到达。</p>
+<p>对于 TMA 加载，常见路径是使用 <code>mbarrier.arrive.expect_tx(bytes)</code>。该操作同时做两件事：首先，发射线程贡献一次到达，使待到达计数减 1；其次，它将 TMA 引擎预期需要搬运的字节数累加到 <code>tx-count</code> 中。</p>
+<p>因此，线程自身的到达并不意味着屏障已经完成。随着 TMA 引擎完成每一笔传输，硬件会上报 <code>complete-tx</code> 更新以扣减 <code>tx-count</code>。只有当下面两个条件<strong>同时满足</strong>时，当前相位才会完成；随后屏障自动推进到下一相位，其相位奇偶性在 0 和 1 之间翻转：</p>
+<pre><code class="hljs language-text">pending arrival count == 0
+tx-count              == 0
+</code></pre>
+<p>正因如此，<code>expect_tx</code> 远不止是一次普通到达，它还向屏障登记了必须等待完成的传输字节数。相位的完成要求所有预期到达与所有关联的数据传输全部结束。</p>
+<p>Tensor Core 的工作遵循另一条到达路径。仅发射 <code>tcgen05.mma</code> 本身并不会更新任何屏障。Kernel 必须使用 <code>tcgen05.commit...mbarrier::arrive</code>，将一次屏障到达与此前发射的异步 tcgen05 操作绑定起来。硬件仅在这些操作全部完成后才会上报该次到达。如果缺少这次 commit 到达，等待它的消费者将永远无法继续推进。</p>
+<p>普通线程也可以直接执行 <code>mbarrier.arrive</code>。例如，当消费者读完一块共享内存缓冲区后，它可以执行一次到达操作，通知生产者该缓冲区现在可以被覆写并复用。</p>
+<p><code>wait</code> 是同一协议的消费者一侧。消费者等待当前迭代所对应的相位，只有在该等待完成后，才能读取数据或复用受保护的资源。底层的原始 PTX 指令 <code>mbarrier.try_wait.parity</code> 在相位尚未完成时可能返回 <code>false</code>，因此必须循环重试。本书所使用的 <code>T.cuda.mbarrier_wait</code> 操作封装了这一重试循环，会一直阻塞直到所请求的相位完成。由于 <code>arrive</code> 与 <code>wait</code> 是分离的，生产者可以在上报进度后立即继续处理其他工作，而消费者只需在真正需要结果时才执行等待。</p>
+<p>背后的通用模式非常清晰：异步硬件独立运行，并通过屏障上报完成状态。TMA 可以宣告某个 SMEM Tile 已就绪，Tensor Core 可以宣告某份 TMEM 计算结果已完成，普通线程也可以宣告某块缓冲区不再被占用。在每一种场景中，都是生产者执行 <code>arrive</code>，消费者执行 <code>wait</code>。</p>
+<h2 id="相位如何区分连续的复用">相位如何区分连续的复用</h2>
+<p>同一个 <code>mbarrier</code> 可以被反复使用，每一轮使用称为一个<strong>相位（phase）</strong>。当一个相位完成后，屏障会自动进入下一相位，并开始等待新一轮的到达。如果消费者仅记录“屏障曾在某个时刻完成过”，就可能把上一轮的完成误认为当前轮次的数据已经就绪。相位奇偶性在 0 和 1 之间交替翻转，使消费者能够精确识别自己正在等待的那一次完成。</p>
+<div class="callout"><p><strong>时序示意：跨迭代的相位追踪</strong>（原版交互演示：<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/phase_tracking.html">phase_tracking.html ↗</a>）</p>
+<p>单一屏障在连续迭代中按 <code>0 ↔ 1</code> 交替推进相位，无需重新初始化：</p>
+<pre><code class="hljs language-text">迭代次序:  Iter 0  │  Iter 1  │  Iter 2  │  Iter 3  │  Iter 4  │  Iter 5  │  Iter 6  │  Iter 7
+屏障相位:  phase=0 │  phase=1 │  phase=0 │  phase=1 │  phase=0 │  phase=1 │  phase=0 │  phase=1
+</code></pre>
+<p>每轮流程分为三步：（1）生产者在当前相位报告到达与预期传输字节数；（2）所有到达与传输完成后，硬件原子地将屏障推进至下一相位并重置待到达计数；（3）消费者的 <code>try_wait(phase)</code> 返回，随后 Kernel 翻转本地维护的相位奇偶变量（<code>phase_tma ^= 1</code>），从而严格区分“本次完成属于迭代 $i$ 还是迭代 $i-1$”。</p>
+</div>
+<p><em>观察每次完整轮次结束后，相位奇偶性如何在 0 与 1 之间交替翻转。</em></p>
+<p>上图展示了单个屏障在相位 0 和相位 1 之间交替切换的过程。一个两阶段（two-stage）TMA 流水线拥有两块 SMEM 缓冲区——分别对应 stage 0 和 stage 1——以及为每个阶段各配一个 TMA 屏障。这样，消费者就可以独立地等待两个阶段的完成。</p>
+<p>当流水线按照固定周期循环访问 stage 0 和 stage 1 时，只需一个 <code>phase_tma</code> 变量就能表示当前遍历环形缓冲区的轮次。当两个阶段都访问完毕后，翻转相位奇偶性：</p>
+<pre><code class="hljs language-text">stage = iteration % 2
+T.cuda.mbarrier_wait(tma_bar.ptr_to([stage]), phase_tma)
+
+if stage == 1:
+    phase_tma ^= 1
+</code></pre>
+<p>两个屏障均初始化为相位 0，<code>phase_tma</code> 的初始值同样为 0。前四次迭代的状态演进如下表所示：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right">迭代（iteration）</th>
+<th style="text-align:right">阶段（stage）</th>
+<th style="text-align:right">等待的相位奇偶性</th>
+<th style="text-align:right">完成后屏障的奇偶性</th>
+<th style="text-align:right">迭代结束后的 <code>phase_tma</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1</td>
+</tr>
+<tr>
+<td style="text-align:right">2</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+</tr>
+<tr>
+<td style="text-align:right">3</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+</tr>
+</tbody>
+</table></div>
+<p>迭代 0 等待 stage 0 的相位 0。该相位完成后，stage 0 的屏障推进到相位 1，但当前这一圈对环形缓冲区的遍历尚未结束，因此 <code>phase_tma</code> 保持为 0。迭代 1 等待 stage 1 的相位 0。当两个阶段都访问完毕后，<code>phase_tma</code> 翻转为 1。</p>
+<p>迭代 2 回到 stage 0，并等待相位 1。完成之后，stage 0 的屏障回到相位 0。迭代 3 对 stage 1 执行相同过程，随后 <code>phase_tma</code> 再次翻转回 0。</p>
+<p><code>phase_tma</code> 描述的是软件推进环形缓冲区的进度，它并不假设两次 TMA 传输在硬件上按任何特定顺序完成。因此，深度为 $S$ 的 TMA 流水线通常会为每个阶段配置一个 TMA 完成屏障（即 <code>full</code> 屏障），并借助相位奇偶性来区分同一阶段的连续复用。要形成完整的缓冲区复用协议，还需要引入下文介绍的 <code>empty</code> 屏障。</p>
+<h2 id="常见的同步交接场景">常见的同步交接场景</h2>
+<p>在 Tensor Core Kernel 中，<code>mbarrier</code> 通常负责协调三类数据交接。</p>
+<p><strong>线程到异步硬件（Threads to asynchronous hardware）。</strong> 如果线程向共享内存写入数据，而随后的 TMA Store 或 MMA 将读取这块内存，Kernel 必须先建立所需的同步与访存序（ordering）。否则，异步操作可能在线程写完缓冲区之前就开始读取。</p>
+<p><strong>TMA 到 MMA（TMA to MMA）。</strong> 一次 TMA 加载异步地填充一个 SMEM Tile。生产者通过 <code>mbarrier</code> 同时追踪自身到达与预期传输字节数。MMA 消费者在读取该 Tile 之前，会等待当前屏障相位完成，并满足指令所要求的访存序约束。下面的时间线展示了这一交接过程。</p>
+<div class="callout"><p><strong>时序拆解：使用单个 <code>mbarrier</code> 追踪两次 2,048 字节的 TMA 加载</strong>（原版交互演示：<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/mbarrier_tma_timeline.html">mbarrier_tma_timeline.html ↗</a>）</p>
+<p>假设生产者线程 <code>T0</code> 发射两次 TMA 加载——分别为 2,048 字节的 <code>A</code> Tile 与 2,048 字节的 <code>B</code> Tile，随后通过 <code>arrive.expect_tx(4096)</code> 要求屏障等待全部 4,096 字节完成；消费者线程 <code>T1</code> 调用阻塞式 <code>try_wait(phase=0)</code> 等待读取：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>时刻</th>
+<th>生产者 <code>T0</code></th>
+<th>TMA 引擎</th>
+<th><code>mbarrier</code> 状态（<code>parity</code>, <code>pending</code>, <code>tx</code>）</th>
+<th>消费者 <code>T1</code></th>
+<th>状态说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>t=0</code></td>
+<td><code>init(mbar, 1)</code>（后接线程同步）</td>
+<td>空闲</td>
+<td><code>parity=0, pending=1, tx=0</code></td>
+<td>空闲</td>
+<td>初始化屏障并同步线程，使初始化对其他参与者可见</td>
+</tr>
+<tr>
+<td><code>t=1</code></td>
+<td><code>TMA copy A (2048B)</code></td>
+<td>搬运 A</td>
+<td><code>parity=0, pending=1, tx=0</code></td>
+<td>空闲</td>
+<td>发射 2,048 B 的 A Tile 拷贝并关联至该屏障</td>
+</tr>
+<tr>
+<td><code>t=2</code></td>
+<td><code>TMA copy B (2048B)</code></td>
+<td>搬运 A/B</td>
+<td><code>parity=0, pending=1, tx=0</code></td>
+<td>空闲</td>
+<td>发射 2,048 B 的 B Tile 拷贝，两笔传输在硬件并行进行</td>
+</tr>
+<tr>
+<td><code>t=3</code></td>
+<td><code>arrive.expect_tx(4096)</code></td>
+<td>搬运 A/B</td>
+<td><code>parity=0, pending=0, tx=4096</code></td>
+<td><code>try_wait(0)</code>：等待中</td>
+<td><code>pending → 0</code>，<code>tx += 4096</code>；消费者开始等待相位 0</td>
+</tr>
+<tr>
+<td><code>t=4</code></td>
+<td>空闲</td>
+<td><code>A complete_tx(2048)</code></td>
+<td><code>parity=0, pending=0, tx=2048</code></td>
+<td><code>try_wait(0)</code>：等待中</td>
+<td>A 拷贝完成，硬件扣减 2,048 B；<code>tx</code> 仍非零，消费者继续等待</td>
+</tr>
+<tr>
+<td><code>t=5</code></td>
+<td>空闲</td>
+<td><code>B complete_tx(2048)</code></td>
+<td><code>parity=1, pending=1, tx=0</code></td>
+<td><code>try_wait(0)</code>：返回</td>
+<td>B 拷贝完成，<code>pending</code> 与 <code>tx</code> 同时归零，屏障原子翻转至相位 1 并重置 <code>pending=1</code>，释放消费者</td>
+</tr>
+<tr>
+<td><code>t=6</code></td>
+<td>空闲</td>
+<td>空闲</td>
+<td><code>parity=1, pending=1, tx=0</code></td>
+<td>MMA 读取 A/B</td>
+<td>消费者安全读取 SMEM 中的 A 与 B Tile</td>
+</tr>
+</tbody>
+</table></div>
+</div>
+<p><em>沿时间线逐步追踪两次 2,048 字节的 TMA 拷贝完成过程：只有当待到达计数与 <code>tx-count</code> 同时归零时，屏障才会原子地推进到下一相位，从而允许消费者的等待返回。</em></p>
+<p><strong>MMA 到 Epilogue（MMA to the epilogue）。</strong> <code>tcgen05.mma</code> 异步更新 TMEM 累加器。发射 MMA 的线程调用 <code>tcgen05.commit</code> 将其完成事件绑定到一个 <code>mbarrier</code> 上。Epilogue 等待该屏障完成，并在从 TMEM 读取结果前施加 tcgen05 所需的排序栅栏（ordering fence）。</p>
+<h2 id="使用屏障复用流水线阶段">使用屏障复用流水线阶段</h2>
+<p>一个屏障既可以表达“数据已经就绪”，也可以表达“缓冲区已不再使用”。因此，流水线化的 Kernel 通常会为每个 SMEM 阶段配备<strong>一对屏障</strong>：<code>full[stage]</code> 表示 TMA 已经填满该阶段，而 <code>empty[stage]</code> 表示消费者已经用完该缓冲区。当流水线进入稳态后，单个阶段按照如下循环运转：</p>
+<figure class="book-figure"><img src="../assets/images/mbarrier_stage_reuse_v2.svg" alt="单个 SMEM 阶段的 full/empty 双屏障复用协议" loading="lazy" /><figcaption>单个 SMEM 阶段的 full/empty 双屏障复用协议</figcaption></figure>
+<p><code>full</code> 将数据从生产者交接给消费者，而 <code>empty</code> 将缓冲区从消费者归还给生产者。每个屏障的期望到达数取决于有多少个线程需要上报完成。当流水线反复使用同一对屏障时，必须分别独立追踪 <code>full</code> 与 <code>empty</code> 的相位奇偶性。</p>
+<p>在阅读流水线 Kernel 中的 <code>wait</code> 与 <code>arrive</code> 时，应先明确三个要素：<strong>生产者是谁、消费者是谁、以及正在交接的数据或资源是什么</strong>。这样一来，每一次等待和到达都能精准对应到一件具体事件：数据就绪、计算结果可读，或缓冲区可被安全复用。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../tmem/"><span class="pager-dir">← 上一章 (Ch 7)</span><span class="pager-title">Blackwell TMEM 片上存储</span></a>
+        <a class="pager-card next" href="../clc/"><span class="pager-dir">下一章 (Ch 9) →</span><span class="pager-title">CLC 动态持久调度</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#mbarrier">mbarrier</a></li><li class="toc-h2"><a href="#相位如何区分连续的复用">相位如何区分连续的复用</a></li><li class="toc-h2"><a href="#常见的同步交接场景">常见的同步交接场景</a></li><li class="toc-h2"><a href="#使用屏障复用流水线阶段">使用屏障复用流水线阶段</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

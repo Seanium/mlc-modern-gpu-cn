@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 12 章：GEMM 实战 I——从基础分块到 Blackwell UMMA 累加 · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="TIRx 基础矩阵乘法、Shared Memory 分块、TMEM 累加与 Epilogue 回写" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/gemm-basics/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link active" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 12 · 完整译文版</div>
+        <h1 class="chapter-title">第 12 章：GEMM 实战 I——从基础分块到 Blackwell UMMA 累加</h1>
+        <p class="chapter-subtitle">TIRx 基础矩阵乘法、Shared Memory 分块、TMEM 累加与 Epilogue 回写</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/gemm-basics/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>本章概览</strong></p>
+<ul>
+<li><strong>步骤 1</strong> 计算输出矩阵 $D$ 的单个 $128\times128$ 分块（Tile）。来自 $A$ 和 $B$ 的输入分块从 GMEM 搬运至 SMEM，<code>tcgen05</code> 将计算结果写入 TMEM，随后 Kernel 将 $D$ 读回并写回 GMEM。</li>
+<li><strong>步骤 2</strong> 对 $K$ 维度进行切分，并在同一个 TMEM 累加器中累加部分和。每次复用 MMA 屏障（Barrier）时，都必须更新下一次迭代所需的等待状态（Phase）。</li>
+<li><strong>步骤 3</strong> 沿 $M$ 和 $N$ 维度对输出矩阵进行分块，并将这些分块分配给多个 CTA，从而覆盖整个输出矩阵。</li>
+</ul>
+</div>
+<p>GEMM（通用矩阵乘法）是贯穿全书的核心计算。线性层、注意力机制中的投影（Projection）以及许多卷积实现都建立在矩阵乘法之上，这些算子往往占据了 GPU 执行时间的绝大部分。在优化 GEMM 之前，我们需要一个结构清晰、易于跟踪的正确基线 Kernel。</p>
+<p>如果一次性引入数据搬运、$K$ 维累加、空间分块以及 Tensor Core 调度，一旦出错将很难定位故障原因。因此，我们每次只为 Kernel 扩展一种机制，并将每一个早期版本保留作为对照基准。</p>
+<p>我们首先从单个 CTA 计算一个 $128\times128$ 输出分块开始；随后添加 $K$ 维循环以完成完整的归约；最后沿 $M$ 和 $N$ 维度切分输出，使多个 CTA 共同覆盖完整的矩阵问题。到本章结束时，该 Kernel 已经能够处理任意完整尺寸的矩阵，但此时性能尚未作为首要目标。</p>
+<p>这些步骤同时将前几章介绍的 TIRx 编程模型落实到具体代码中。阅读时请始终关注三个核心问题：该操作由哪个<strong>作用域（Scope）</strong>执行、操作数分块采用了何种<strong>布局（Layout）</strong>，以及该分块操作通过哪条<strong>派发（Dispatch）</strong>路径实现。接下来的两章将在此基线之上，进一步引入异步数据搬运、流水线化以及其他性能优化技术。</p>
+<h2 id="gemm">GEMM</h2>
+<p>GEMM 即稠密矩阵乘法，是线性层、注意力投影和众多卷积实现背后的基础运算。本章采用如下约定：</p>
+<ul>
+<li>$A$ 的形状为 $M \times K$。</li>
+<li>$B$ 的形状为 $N \times K$。</li>
+<li>$D$ 的形状为 $M \times N$。</li>
+<li>$D[m,n] = \sum_k A[m,k] \cdot B[n,k]$。</li>
+</ul>
+<p>我们将 $B$ 按 $N\times K$ 的形状存储，这是线性层权重的常见布局。Kernel 直接读取 $B[n,k]$。在矩阵记法下，这等价于 $D=AB^{\top}$，但 Kernel 在运行时并不对 $B$ 执行转置或重排。</p>
+<p>本章示例中的 $A$、$B$ 和 $D$ 均以 fp16 存储。MMA 沿 $K$ 维度以 fp32 进行累加，以降低累计舍入误差。</p>
+<p>我们以 TFLOPS 衡量 Kernel 的计算性能。每次乘加（Multiply-Add）计为两次浮点运算，因此：</p>
+<p>\[\text{TFLOPS} = \frac{2 \times M \times N \times K}{t_{\text{seconds}} \times 10^{12}}\]</p>
+<h3 id="gemm-数据通路">GEMM 数据通路</h3>
+<p>后续的每一项优化都取决于数据驻留在何处以及如何流动，因此我们先从基础的 Blackwell GEMM 数据通路入手。Kernel 执行两类工作：在不同存储空间之间搬运分块，以及对这些分块执行计算。下图追踪了数据从输入到输出的完整流向：</p>
+<figure class="book-figure"><img src="../assets/images/memory_dataflow.png" alt="内存数据流（Memory Data Flow）：GMEM → SMEM → tcgen05.mma → TMEM → Epilogue（Registers）→ GMEM" loading="lazy" /><figcaption>内存数据流（Memory Data Flow）：GMEM → SMEM → tcgen05.mma → TMEM → Epilogue（Registers）→ GMEM</figcaption></figure>
+<p>从左向右阅读该图：操作数分块首先从 GMEM 搬运至 SMEM；<code>tcgen05.mma</code> 从 SMEM 读取操作数并将累加器写入 TMEM；最后的写回阶段称为 <strong>Epilogue（尾声阶段）</strong>，它将结果从 TMEM 读入寄存器，再存回 GMEM。后续优化会改变这条通路中各个步骤的执行方式，但数据通路本身保持不变。</p>
+<h2 id="优化路线">优化路线</h2>
+<p>基础数据通路足以保证计算正确性，但尚未充分榨干硬件性能。后续章节将通过 TIRx 分块原语逐步加入以下机制：</p>
+<ul>
+<li><strong>TMA 异步搬运（TMA async movement）</strong>：通过 Blackwell 的硬件拷贝通路完成 GMEM $\leftrightarrow$ SMEM 分块搬运，并使用屏障追踪完成状态。</li>
+<li><strong>软件流水线（Software pipelining）</strong>：使用多个 SMEM 缓冲区阶段（Stage），使下一个 $K$ 分块的数据搬运能够与当前分块的 Tensor Core 计算重叠执行。</li>
+<li><strong>持久调度（Persistent scheduling）</strong>：维护固定数量的 CTA 池，让每个 CTA 通过分块调度器（Tile Scheduler）连续处理多个输出分块，而不再是每个分块启动一个 CTA。</li>
+<li><strong>Warp 专业化（Warp specialization）</strong>：将生产者（Producer）、MMA 消费者（Consumer）和写回（Writeback）角色分别分配给专用的 Warp 或 Warpgroup。</li>
+<li><strong>CTA 簇（CTA clusters）</strong>：让两个 CTA 协同执行单个更大的 Blackwell MMA 分块。</li>
+<li><strong>多消费者执行（Multi-consumer execution）</strong>：使用多个 MMA 消费者 Warp，每个配对一个写回 Warpgroup，在共享已暂存的 $B$ 分块的同时分别计算不同的行区间。</li>
+</ul>
+<hr>
+<h2 id="步骤-1顺序单分块-gemm">步骤 1：顺序单分块 GEMM</h2>
+<p>步骤 1 复用了前文 TIRx 编程模型入门章节中的 <code>hgemm_v1</code>。本节不引入新的 Kernel，而是深入剖析它的数据通路，并将其作为后续所有版本的正确性基线。该 Kernel 计算单个 $128\times128$ 输出分块，且固定 $K=64$。在这一规模下无需循环，数据通路中的每个环节恰好只出现一次。</p>
+<div class="callout"><p><strong>步骤 1 执行结构</strong></p>
+<ul>
+<li><strong>作用域（Scope）</strong>：由一个包含 128 个线程的 Warpgroup 顺序执行整条通路。</li>
+<li><strong>布局（Layout）</strong>：$A$ 和 $B$ 分块驻留在 SMEM 中，累加器驻留在 TMEM 中，结果经由寄存器写回。</li>
+<li><strong>派发（Dispatch）</strong>：同步张量访存负责数据加载，<code>tcgen05</code> 负责执行 MMA。</li>
+</ul>
+</div>
+<h3 id="单分块数据流">单分块数据流</h3>
+<p>该 Kernel 无循环地单次走完 <code>GMEM -&gt; SMEM -&gt; TMEM -&gt; registers -&gt; GMEM</code> 通路：</p>
+<ol>
+<li><strong>分配（Allocate）</strong>：通过内存池分配器分配 SMEM，用 <code>tcgen05.alloc</code> 分配 TMEM，并初始化一个用于追踪 MMA 完成状态的 mbarrier。</li>
+<li><strong>加载（Load）</strong>：全部 128 个线程通过同步张量访存协作将 $A$ 和 $B$ 分块从 GMEM 拷贝到 SMEM。</li>
+<li><strong>计算（Compute）</strong>：由唯一选出的线程发射 <code>Tx.apply</code> 和 <code>tcgen05.commit</code>；整个 Warpgroup 在 mbarrier 上等待完成。</li>
+<li><strong>写回（Write back）</strong>：Warpgroup 将 TMEM 读入寄存器；每个线程将 fp32 转换为 fp16 并将自己负责的一行写回 GMEM。</li>
+<li><strong>释放（Release）</strong>：释放 TMEM 分配空间。</li>
+</ol>
+<h3 id="首个-kernel-的四个组成部分">首个 Kernel 的四个组成部分</h3>
+<p>我们首先分别审视存储分配、操作数加载、MMA 发射和结果写回这四个部分，然后再将它们拼合为完整的 Kernel。相关 API 已在第二部分（TIRx 编程模型入门与 TIRx Layout API 章节）中介绍。本节固定 <code>BLK_M=BLK_N=128</code> 与 <code>BLK_K=64</code>。变量 <code>m_st</code> 和 <code>n_st</code> 表示当前输出分块在 $D$ 中的起始行和起始列；在这个单分块 Kernel 中两者均为零。</p>
+<p><strong>分配存储空间。</strong> Kernel 为操作数分配共享内存，并为 TMEM 地址和 mbarrier 预留空间：</p>
+<pre><code class="hljs language-python">pool = SMEMPool()
+tmem_addr = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint32&quot;</span>)           <span class="hljs-comment"># TMEM address (4 bytes)</span>
+mma_bar = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>, align=<span class="hljs-number">8</span>)    <span class="hljs-comment"># mbarrier (8 bytes)</span>
+pool.move_base_to(<span class="hljs-number">1024</span>)                           <span class="hljs-comment"># Skip to offset 1024</span>
+Asmem = pool.alloc((BLK_M, BLK_K), a_type, layout=A_layout, align=<span class="hljs-number">1024</span>)  <span class="hljs-comment"># 128×64 fp16</span>
+Bsmem = pool.alloc((BLK_N, BLK_K), b_type, layout=B_layout, align=<span class="hljs-number">1024</span>)  <span class="hljs-comment"># 128×64 fp16</span>
+pool.commit()
+</code></pre>
+<p><code>pool.move_base_to(1024)</code> 将当前 SMEM 分配指针移动到字节偏移 1024 处。<code>Asmem</code> 从此处开始分配，<code>Bsmem</code> 紧随其后；较低地址区间则留给 <code>tmem_addr</code> 和 <code>mma_bar</code> 这类小型控制变量。</p>
+<p><code>mma_shared_layout(dtype, swizzle_mode, shape)</code> 根据数据类型、Swizzle 模式和分块形状构造共享内存布局。在这里，它生成了一个与当前 <code>tcgen05.mma</code> 派发相匹配的 128 字节 Swizzle 排布。传入 <code>layout=A_layout</code> 和 <code>layout=B_layout</code> 即可将这些布局绑定到 <code>Asmem</code> 和 <code>Bsmem</code>。</p>
+<p>在步骤 1 中，CTA 线程按照这些布局写入数据，而 <code>tcgen05.mma</code> 则按相匹配的排布读取数据。</p>
+<p><strong>加载操作数分块。</strong> 缓冲区分配完成后，CTA 线程将操作数搬运到 SMEM：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> copy_col <span class="hljs-keyword">in</span> T.serial(BLK_K):
+    Asmem.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col] = A.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col]
+<span class="hljs-keyword">for</span> copy_col <span class="hljs-keyword">in</span> T.serial(BLK_K):
+    Bsmem.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col] = B.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col]
+T.ptx.fence.proxy.async_.shared__cta()
+T.cuda.cta_sync()
+</code></pre>
+<p>由于只有一个分块（<code>M=N=128, K=64</code>），Kernel 会拷贝整个 $A$ 和 $B$。CTA 中的所有线程分摊这项拷贝任务。随后，<code>T.cuda.cta_sync()</code> 等待所有线程完成，并使其对共享内存的写入对后续 MMA 可见，从而确保 <code>Asmem</code> 和 <code>Bsmem</code> 在被读取前已完全就绪。下一章（TMA 异步加载与多级流水线）将用 TMA 取代这种线程驱动的拷贝方式。</p>
+<p><strong>发射 MMA。</strong> 两个操作数均进入 SMEM 后，由单个选出的线程发射 MMA：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+    <span class="hljs-keyword">if</span> T.cuda.elect_sync():
+        Tx.apply(
+            T.ptx[<span class="hljs-string">&quot;tcgen05.mma.cta_group::1.kind::f16&quot;</span>],
+            tmem.sub[:, :BLK_N].rearrange(<span class="hljs-string">&quot;(mr m) (nr n) -&gt; mr nr m n&quot;</span>, m=<span class="hljs-number">128</span>, n=<span class="hljs-number">128</span>),
+            Asmem.sub[:, :].rearrange(<span class="hljs-string">&quot;(mr m) (kr k) -&gt; mr kr m k&quot;</span>, m=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+            Bsmem.sub[:, :].rearrange(<span class="hljs-string">&quot;(nr n) (kr k) -&gt; nr kr n k&quot;</span>, n=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+            instruction_shape=(<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>), accum=<span class="hljs-literal">False</span>)
+        T.ptx.tcgen05.commit.cta_group__1.mbarrier__arrive__one.shared__cluster.b64(
+            mma_bar.ptr_to([<span class="hljs-number">0</span>]))
+
+T.cuda.mbarrier_wait(mma_bar.ptr_to([<span class="hljs-number">0</span>]), phase_mma)
+</code></pre>
+<p>外层的 <code>if warp_id == 0</code> 只保留 Warp 0，而 <code>T.cuda.elect_sync()</code> 从该 Warp 中选出一个活跃 Lane。因此，恰好只有单个线程执行 <code>Tx.apply</code> 和 <code>tcgen05.commit</code>。</p>
+<p>仅由一个线程发射，并不意味着这是一次单线程矩阵乘法。硬件依然会按照 SMEM 操作数布局和 TMEM 累加器布局所描述的方式执行分块级 MMA。如果 128 个线程同时发射同一条操作，该计算就会被重复启动 128 次。</p>
+<p><code>Tx.apply</code> 表示的是一个分块级操作，而非单条硬件指令。该分块沿 $K$ 维跨越 64 个元素，而每条底层 MMA 指令处理 16 个 $K$ 维元素，因此 TIRx 会将该操作降级（Lower）为一组简短的 <code>tcgen05.mma</code> 指令序列。</p>
+<p><code>tcgen05.mma</code> 是异步执行的。<code>tcgen05.commit</code> 将已发射的 MMA 操作与 <code>mma_bar</code> 关联起来，Warpgroup 在从 TMEM 读取结果之前必须在 mbarrier 上等待其完成。</p>
+<p><code>accum=False</code> 表示开启一个新的累加器，而不从 TMEM 中读取先前的部分和。由于本步骤仅执行一次分块操作，不存在先前的累加和；步骤 2 将在后续的 $K$ 维迭代中使用 <code>accum=True</code>。</p>
+<p><strong>写回结果。</strong> 此时计算结果位于 TMEM 中，而 $D$ 必须以 fp16 格式存回 GMEM。Epilogue 先将累加器读入寄存器，并在寄存器中完成类型转换：</p>
+<pre><code class="hljs language-python">Dreg = T.alloc_local((BLK_N,), acc_type)        <span class="hljs-comment"># per-thread fp32 register row</span>
+Dreg_f16 = T.alloc_local((BLK_N,), d_type)      <span class="hljs-comment"># same row, cast to fp16</span>
+Dreg_wg = Dreg.view(<span class="hljs-number">128</span>, BLK_N, layout=TileLayout(S[(<span class="hljs-number">128</span>, BLK_N) : (<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)]))
+T.ptx.tcgen05.fence__after_thread_sync()
+Tx.apply(
+    T.ptx[<span class="hljs-string">&quot;tcgen05.ld.sync.aligned.32x32b.x128.b32&quot;</span>],
+    Dreg_wg.sub[:, :].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>),
+    tmem.sub[:, :BLK_N].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>), scope=<span class="hljs-string">&quot;warpgroup&quot;</span>)
+T.ptx.tcgen05.wait__ld.sync.aligned()
+<span class="hljs-keyword">for</span> cast_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+    Dreg_f16.sub[:][cast_col] = T.float16(Dreg.sub[:][cast_col])
+m_thr = T.meta_var(m_st + warp_id * <span class="hljs-number">32</span> + lane_id)
+<span class="hljs-keyword">for</span> store_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+    D.sub[m_thr, n_st : n_st + BLK_N][store_col] = Dreg_f16.sub[:][store_col]
+</code></pre>
+<p>MMA 在 TMEM 中留下一个 $128\times128$ 的 fp32 累加器分块。沿 $K$ 维使用 fp32 累加可以减小舍入误差。由于 $D$ 为 fp16 类型，结果必须先经过寄存器，在寄存器内完成类型转换后再存回 GMEM。</p>
+<p>这两个寄存器缓冲区各有用途。<code>Dreg</code> 是每个线程私有的、长度为 <code>BLK_N</code> 的缓冲区；<code>Dreg_wg</code> 对同一批寄存器施加了一个布局，并将其呈现为整个 Warpgroup 范围的视图：</p>
+<pre><code class="hljs language-python">TileLayout(S[(<span class="hljs-number">128</span>, BLK_N) : (<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)])
+</code></pre>
+<p>该布局将第一维映射到 Warpgroup 内的各个线程：线程 0 拥有第 0 行，线程 1 拥有第 1 行，依此类推直至第 127 行。第二维则保持在每个线程自己的寄存器缓冲区内部，因此每个线程持有完整的一行。128 个线程由此与 128 个输出行形成一对一映射。</p>
+<p>带 <code>tcgen05.ld</code> 的 <code>Tx.apply</code> 通过该视图读取累加器，并降级为 Blackwell 的 TMEM 加载指令 <code>tcgen05.ld</code>。该加载是异步的，因此必须在任何线程使用 <code>Dreg</code> 之前执行 <code>T.ptx.tcgen05.wait__ld.sync.aligned()</code> 等待其完成。</p>
+<p>等待结束后，每个线程的 <code>Dreg[:]</code> 中即包含其对应逻辑输出行的 fp32 数值。线程将它们转换为 <code>Dreg_f16</code>，并计算其全局行号：</p>
+<pre><code class="hljs language-python">m_thr = T.meta_var(m_st + warp_id * <span class="hljs-number">32</span> + lane_id)
+</code></pre>
+<p>随后写入 <code>D[m_thr, n_st:n_st + BLK_N]</code>。四个 Warp 依次覆盖连续的 32 行分组：Warp 0 写入第 0–31 行，Warp 1 写入第 32–63 行，Warp 2 写入第 64–95 行，Warp 3 写入第 96–127 行。</p>
+<h3 id="完整-kernel">完整 Kernel</h3>
+<p>现在我们将上述四个部分重新拼接为一个完整的可运行 Kernel（<code>M=N=128, K=64</code>）。首先是导入语句：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> tvm_tirx
+<span class="hljs-keyword">from</span> tvm_tirx.script <span class="hljs-keyword">import</span> tirx <span class="hljs-keyword">as</span> T
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.script <span class="hljs-keyword">import</span> tile <span class="hljs-keyword">as</span> Tx
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.layout <span class="hljs-keyword">import</span> mma_shared_layout, SwizzleMode
+<span class="hljs-keyword">from</span> tvm_tirx.tirx.layout <span class="hljs-keyword">import</span> TileLayout, S
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.axis <span class="hljs-keyword">import</span> TLane, TCol, tid_in_wg
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.lang <span class="hljs-keyword">import</span> SMEMPool
+</code></pre>
+<p>该 Kernel 封装为与后续步骤一致的 <code>hgemm_vX(M, N, K)</code> 形式。一次 Kernel 启动的所有 CTA 共同构成其 Grid。步骤 1 运行于 <code>M=N=128, K=64</code>，只需要一个 CTA，因此 Grid 形状为 <code>1×1</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">hgemm_v1</span>(<span class="hljs-params">M, N, K</span>):
+    a_type = <span class="hljs-string">&quot;float16&quot;</span>
+    b_type = <span class="hljs-string">&quot;float16&quot;</span>
+    d_type = <span class="hljs-string">&quot;float16&quot;</span>
+    acc_type = <span class="hljs-string">&quot;float32&quot;</span>
+
+    BLK_M, BLK_N, BLK_K = <span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">64</span>
+    <span class="hljs-comment"># MMA_M/MMA_N/MMA_K document the underlying hardware instruction shape.</span>
+    <span class="hljs-comment"># Tx.apply specifies this shape explicitly; later steps use literals.</span>
+    MMA_M, MMA_N, MMA_K = <span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>
+
+    A_layout = mma_shared_layout(a_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, BLK_K))
+    B_layout = mma_shared_layout(b_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_N, BLK_K))
+
+<span class="hljs-meta">    @T.function</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">kernel</span>(<span class="hljs-params">
+        A: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, K</span>), a_type</span>),
+        B: T.Tensor(<span class="hljs-params">(<span class="hljs-params">N, K</span>), b_type</span>),
+        D: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, N</span>), d_type</span>),
+    </span>):
+        T.device_entry(launch=T.cuda.LaunchConfig(grid=[M // BLK_M, N // BLK_N], block=<span class="hljs-number">128</span>))
+        <span class="hljs-comment"># Step 1 is a single-tile kernel: M = BLK_M and N = BLK_N, so the grid</span>
+        <span class="hljs-comment"># is 1x1. Starting with a 1x1 grid keeps the per-CTA tile offsets</span>
+        <span class="hljs-comment"># (m_st, n_st) trivially zero; Steps 3+ generalise this to larger M / N.</span>
+        bx, by = (T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>), T.cuda.block_idx(<span class="hljs-string">&quot;y&quot;</span>))
+        wg_id = T.cuda.warpgroup_id()      <span class="hljs-comment"># single warpgroup, so wg_id is always 0 (unused below)</span>
+        warp_id = T.cuda.warp_in_warpgroup()
+        lane_id = T.cuda.lane_id()
+
+        <span class="hljs-comment"># --- SMEM allocation ---</span>
+        pool = SMEMPool()
+        tmem_addr = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint32&quot;</span>)
+        mma_bar = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>, align=<span class="hljs-number">8</span>)
+        pool.move_base_to(<span class="hljs-number">1024</span>)
+        Asmem = pool.alloc((BLK_M, BLK_K), a_type, layout=A_layout, align=<span class="hljs-number">1024</span>)
+        Bsmem = pool.alloc((BLK_N, BLK_K), b_type, layout=B_layout, align=<span class="hljs-number">1024</span>)
+        pool.commit()
+
+        <span class="hljs-comment"># --- Barrier + TMEM init (warp 0 only) ---</span>
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            <span class="hljs-keyword">if</span> lane_id == <span class="hljs-number">0</span>:
+                T.ptx.mbarrier.init.shared.b64(mma_bar.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">1</span>)
+            T.ptx.tcgen05.alloc.cta_group__1.sync.aligned.shared__cta.b32(
+                tmem_addr.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">512</span>)
+
+        T.ptx.fence.proxy.async_.shared__cta()
+        T.ptx.fence.mbarrier_init.release.cluster()
+        T.cuda.cta_sync()
+
+        tmem = T.cuda.decl_tmem(tmem_addr[<span class="hljs-number">0</span>], ty_args=[T.Tensor((<span class="hljs-number">128</span>, <span class="hljs-number">512</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;tmem&quot;</span>, layout=TileLayout(S[(<span class="hljs-number">128</span>, <span class="hljs-number">512</span>) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]))])
+
+        m_st = T.meta_var(bx * BLK_M)
+        n_st = T.meta_var(by * BLK_N)
+        phase_mma: T.int32 = <span class="hljs-number">0</span>
+
+        <span class="hljs-comment"># --- Load: all threads copy global -&gt; shared (synchronous) ---</span>
+        <span class="hljs-keyword">for</span> copy_col <span class="hljs-keyword">in</span> T.serial(BLK_K):
+            Asmem.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col] = A.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col]
+        <span class="hljs-keyword">for</span> copy_col <span class="hljs-keyword">in</span> T.serial(BLK_K):
+            Bsmem.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col] = B.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col]
+        T.ptx.fence.proxy.async_.shared__cta()
+        T.cuda.cta_sync()
+
+        <span class="hljs-comment"># --- Compute: single elected thread issues MMA ---</span>
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            <span class="hljs-keyword">if</span> T.cuda.elect_sync():
+                Tx.apply(
+                    T.ptx[<span class="hljs-string">&quot;tcgen05.mma.cta_group::1.kind::f16&quot;</span>],
+                    tmem.sub[:, :BLK_N].rearrange(<span class="hljs-string">&quot;(mr m) (nr n) -&gt; mr nr m n&quot;</span>, m=<span class="hljs-number">128</span>, n=<span class="hljs-number">128</span>),
+                    Asmem.sub[:, :].rearrange(<span class="hljs-string">&quot;(mr m) (kr k) -&gt; mr kr m k&quot;</span>, m=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                    Bsmem.sub[:, :].rearrange(<span class="hljs-string">&quot;(nr n) (kr k) -&gt; nr kr n k&quot;</span>, n=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                    instruction_shape=(<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>), accum=<span class="hljs-literal">False</span>)
+                T.ptx.tcgen05.commit.cta_group__1.mbarrier__arrive__one.shared__cluster.b64(
+                    mma_bar.ptr_to([<span class="hljs-number">0</span>]))
+
+        T.cuda.mbarrier_wait(mma_bar.ptr_to([<span class="hljs-number">0</span>]), phase_mma)
+
+        <span class="hljs-comment"># --- Writeback: TMEM -&gt; RF -&gt; GMEM ---</span>
+        Dreg = T.alloc_local((BLK_N,), acc_type)
+        Dreg_f16 = T.alloc_local((BLK_N,), d_type)
+        Dreg_wg = Dreg.view(<span class="hljs-number">128</span>, BLK_N,
+                            layout=TileLayout(S[(<span class="hljs-number">128</span>, BLK_N) : (<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)]))
+        T.ptx.tcgen05.fence__after_thread_sync()
+        Tx.apply(
+            T.ptx[<span class="hljs-string">&quot;tcgen05.ld.sync.aligned.32x32b.x128.b32&quot;</span>],
+            Dreg_wg.sub[:, :].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>),
+            tmem.sub[:, :BLK_N].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>), scope=<span class="hljs-string">&quot;warpgroup&quot;</span>)
+        T.ptx.tcgen05.wait__ld.sync.aligned()
+        <span class="hljs-keyword">for</span> cast_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+            Dreg_f16.sub[:][cast_col] = T.float16(Dreg.sub[:][cast_col])
+        m_thr = T.meta_var(m_st + warp_id * <span class="hljs-number">32</span> + lane_id)
+        <span class="hljs-keyword">for</span> store_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+            D.sub[m_thr, n_st : n_st + BLK_N][store_col] = Dreg_f16.sub[:][store_col]
+
+        <span class="hljs-comment"># --- Deallocate TMEM ---</span>
+        T.cuda.cta_sync()
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            T.ptx.tcgen05.relinquish_alloc_permit.cta_group__1.sync.aligned()
+            T.ptx.tcgen05.dealloc.cta_group__1.sync.aligned.b32(tmem_addr[<span class="hljs-number">0</span>], <span class="hljs-number">512</span>)
+
+    <span class="hljs-keyword">return</span> kernel
+</code></pre>
+<p>后续每一个 GEMM 步骤的编译、运行与正确性校验方式都完全相同，因此我们仅在这里完整展示一次驱动脚手架代码，之后只给出 Kernel 本身。若要运行后续步骤，只需将下方代码中的 <code>hgemm_v1</code> 和问题规模替换为对应的 <code>hgemm_vX</code> 及其匹配的矩阵尺寸即可。有一点需要注意：每次全新的 Python 会话中只编译一个步骤，尝试另一个版本前请重启会话，因为这些示例复用了内部名称，且编译器持有会话级状态。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+
+target = tvm_tirx.target.Target(<span class="hljs-string">&quot;cuda&quot;</span>)
+device = torch.device(<span class="hljs-string">&#x27;cuda&#x27;</span>)  <span class="hljs-comment"># gpu(0)</span>
+
+M, N, K = <span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">64</span>
+kernel = hgemm_v1(M, N, K)
+<span class="hljs-keyword">with</span> target:
+    ex = tvm_tirx.tirx.<span class="hljs-built_in">compile</span>(tvm_tirx.IRModule({<span class="hljs-string">&quot;main&quot;</span>: kernel}), target=target)
+
+torch.cuda.empty_cache()
+torch.cuda.synchronize()
+A_tensor = torch.randn(M, K, dtype=torch.float16, device=device)
+B_tensor = torch.randn(N, K, dtype=torch.float16, device=device)
+D_tensor = torch.zeros(M, N, dtype=torch.float16, device=device)
+
+<span class="hljs-comment"># ex.mod(...) takes torch tensors directly, the same call form used in every chapter.</span>
+ex.mod(A_tensor, B_tensor, D_tensor)
+
+D_ref = (A_tensor.<span class="hljs-built_in">float</span>() @ B_tensor.<span class="hljs-built_in">float</span>().T).half()
+max_err = <span class="hljs-built_in">float</span>((D_tensor - D_ref).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>())
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Max error vs torch reference: <span class="hljs-subst">{max_err:<span class="hljs-number">.6</span>f}</span>&quot;</span>)
+<span class="hljs-comment"># Relative tolerance, like the warp-specialization and Flash Attention cells:</span>
+<span class="hljs-comment"># output magnitude grows with K, so a fixed absolute bound would fail at larger K.</span>
+torch.testing.assert_close(D_tensor, D_ref, rtol=<span class="hljs-number">2e-2</span>, atol=<span class="hljs-number">1e-2</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;PASS&quot;</span>)
+
+<span class="hljs-comment"># Optional timing for larger kernels.</span>
+ITERS = <span class="hljs-number">10</span>
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">3</span>):
+    ex.mod(A_tensor, B_tensor, D_tensor)
+torch.cuda.synchronize()
+start = torch.cuda.Event(enable_timing=<span class="hljs-literal">True</span>)
+end = torch.cuda.Event(enable_timing=<span class="hljs-literal">True</span>)
+start.record()
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(ITERS):
+    ex.mod(A_tensor, B_tensor, D_tensor)
+end.record()
+torch.cuda.synchronize()
+ms = start.elapsed_time(end) / ITERS
+tflops = <span class="hljs-number">2</span> * M * N * K / ms / <span class="hljs-number">1e9</span>
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Performance: <span class="hljs-subst">{ms:<span class="hljs-number">.3</span>f}</span> ms, <span class="hljs-subst">{tflops:<span class="hljs-number">.1</span>f}</span> TFLOPS&quot;</span>)
+</code></pre>
+<p>这段简短的计时循环足以进行冒烟测试（Smoke Measurement），但并非完整的实验评测方案。对于正式汇报的性能结果，请遵循附录 A（可复现 GPU Kernel 基准测试与剖析工作流）：明确定义计时边界、采集多个样本、说明缓存刷新与时钟锁定策略，并将无剖析开销的延迟测量与 Proton 或 Nsight Compute 性能分析分离开来。</p>
+<h3 id="单分块-kernel-的局限">单分块 Kernel 的局限</h3>
+<p>该 Kernel 虽然结果正确，但适用范围仍然非常有限：</p>
+<ul>
+<li>它只处理单个 $K$ 分块，无法按块沿更大的 $K$ 维进行累加。</li>
+<li>它只处理单个输出分块，因此 $M$ 和 $N$ 被固定为 128。</li>
+<li>它采用同步的 GMEM $\rightarrow$ SMEM 拷贝，而非 TMA。</li>
+<li>它没有将数据搬运与计算重叠执行，两者始终串行交替，从未同时运行。</li>
+</ul>
+<hr>
+<h2 id="步骤-2k-维循环累加">步骤 2：K 维循环累加</h2>
+<p>我们首先解除对 $K$ 维度的限制。步骤 1 仅处理宽度为 64 的单个 $K$ 分块，而真实场景中的矩阵往往具有大得多的 $K$ 维度。步骤 2 仍然计算单个输出分块，但 $K$ 现在可以跨越多个宽度为 64 的分块。</p>
+<p>对于每个分块，Kernel 重复执行 <code>load -&gt; MMA -&gt; wait</code>，并将每一次 MMA 的结果累加到同一个 TMEM 位置中。<code>Tx.apply</code> 仅发射异步 MMA；当它返回时，Tensor Core 可能仍在更新 TMEM。紧随其后的 <code>tcgen05.commit</code> 将该次 MMA 的完成事件绑定到 <code>mma_bar</code>。只有当累加器更新彻底完成后，硬件才会向该屏障报告到达（Arrival）。<code>try_wait</code> 等待这一完成信号，因此其返回即确认当前分块已经写入 TMEM。</p>
+<p>每一次迭代都复用同一个 <code>mma_bar</code>。每次完成后屏障都会推进到新的相位（Phase），因此 <code>phase_mma</code> 用来标识当前正在等待的具体是哪一次迭代。如果相位追踪出错，某次等待就可能把前一次迭代的完成误判为当前 MMA 的完成，从而静默地破坏计算结果。</p>
+<div class="callout"><p><strong>步骤 2 执行结构</strong></p>
+<ul>
+<li><strong>作用域（Scope）</strong>：保持不变，仍为单个 Warpgroup。</li>
+<li><strong>布局与复用（Layout/reuse）</strong>：整个 $K$ 维循环复用同一对 SMEM 分块缓冲区和同一个 TMEM 累加器槽位。无需额外分配存储：操作数分块流式经过固定的一对缓冲区，而累加器状态始终保存在同一个 TMEM 槽位中。</li>
+<li><strong>同步（Synchronization）</strong>：被复用的 MMA 屏障必须在每个 $K$ 分块上按正确的相位推进，否则后续等待可能会观察到更早一次迭代的完成信号。</li>
+<li><strong>派发（Dispatch）</strong>：保持不变。</li>
+</ul>
+</div>
+<h3 id="沿-k-维累加">沿 K 维累加</h3>
+<p>当 <code>K &gt; 64</code> 时，Kernel 将 $K$ 切分为宽度为 <code>BLK_K=64</code> 的若干分块。每次迭代从 $A$ 和 $B$ 加载一个 $K$ 维切片，然后发射 <code>Tx.apply</code>。</p>
+<p><code>accum</code> 参数控制 MMA 是否从 TMEM 读取已有的累加器内容。第一个分块使用 <code>accum=False</code> 来写入初始部分和；之后的每一个分块都使用 <code>accum=True</code>，将本次乘积累加到持续更新的结果上。</p>
+<p>在每次迭代中，被选出的线程在 <code>Tx.apply</code> 之后调用 <code>tcgen05.commit(mma_bar)</code>。只有当 MMA 完成并报告到达后，屏障才会离开当前相位。<code>phase_mma</code> 记录了当前迭代必须等待的相位：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>$K$ 迭代轮次</th>
+<th style="text-align:right">传给 <code>try_wait</code> 的 <code>phase_mma</code></th>
+<th style="text-align:right">MMA 完成后屏障的新相位</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+</tr>
+<tr>
+<td>1</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>2</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+</tr>
+</tbody>
+</table></div>
+<p>当屏障离开所指定的相位后，<code>try_wait(bar, phase_mma)</code> 返回。每次成功等待之后，Kernel 执行：</p>
+<pre><code class="hljs language-python">phase_mma ^= <span class="hljs-number">1</span>
+</code></pre>
+<p>这为下一次 MMA 更新了等待相位值。</p>
+<p>如果没有这次翻转，第二次迭代仍会等待相位 0。由于第一次 MMA 完成后屏障已经进入相位 1，该等待会立即通过，从而让 Kernel 在第二次 MMA 尚未完成时就开始读取累加器。</p>
+<h3 id="完整-kernel-2">完整 Kernel</h3>
+<p>步骤 2 的 Kernel 保留了步骤 1 的整体结构，仅添加了上述 $K$ 维循环与相位更新逻辑。导入语句保持不变：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> tvm_tirx
+<span class="hljs-keyword">from</span> tvm_tirx.script <span class="hljs-keyword">import</span> tirx <span class="hljs-keyword">as</span> T
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.script <span class="hljs-keyword">import</span> tile <span class="hljs-keyword">as</span> Tx
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.layout <span class="hljs-keyword">import</span> mma_shared_layout, SwizzleMode
+<span class="hljs-keyword">from</span> tvm_tirx.tirx.layout <span class="hljs-keyword">import</span> TileLayout, S
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.axis <span class="hljs-keyword">import</span> TLane, TCol, tid_in_wg
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.lang <span class="hljs-keyword">import</span> SMEMPool
+</code></pre>
+<p>该 Kernel 封装在 <code>hgemm_v2(M, N, K)</code> 中。由于我们仍只计算单个输出分块，Grid 依然是 <code>[1, 1]</code>，唯一扩展的只是 $K$ 维长度：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">hgemm_v2</span>(<span class="hljs-params">M, N, K</span>):
+    a_type = <span class="hljs-string">&quot;float16&quot;</span>
+    b_type = <span class="hljs-string">&quot;float16&quot;</span>
+    d_type = <span class="hljs-string">&quot;float16&quot;</span>
+    acc_type = <span class="hljs-string">&quot;float32&quot;</span>
+
+    BLK_M, BLK_N, BLK_K = <span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">64</span>
+    K_TILES = K // BLK_K
+
+    A_layout = mma_shared_layout(a_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, BLK_K))
+    B_layout = mma_shared_layout(b_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_N, BLK_K))
+
+<span class="hljs-meta">    @T.function</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">kernel</span>(<span class="hljs-params">
+        A: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, K</span>), a_type</span>),
+        B: T.Tensor(<span class="hljs-params">(<span class="hljs-params">N, K</span>), b_type</span>),
+        D: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, N</span>), d_type</span>),
+    </span>):
+        T.device_entry(launch=T.cuda.LaunchConfig(grid=[M // BLK_M, N // BLK_N], block=<span class="hljs-number">128</span>))
+        bx, by = (T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>), T.cuda.block_idx(<span class="hljs-string">&quot;y&quot;</span>))  <span class="hljs-comment"># still one output tile (M=N=128)</span>
+        wg_id = T.cuda.warpgroup_id()
+        warp_id = T.cuda.warp_in_warpgroup()
+        lane_id = T.cuda.lane_id()
+
+        pool = SMEMPool()
+        tmem_addr = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint32&quot;</span>)
+        mma_bar = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>, align=<span class="hljs-number">8</span>)
+        pool.move_base_to(<span class="hljs-number">1024</span>)
+        Asmem = pool.alloc((BLK_M, BLK_K), a_type, layout=A_layout, align=<span class="hljs-number">1024</span>)
+        Bsmem = pool.alloc((BLK_N, BLK_K), b_type, layout=B_layout, align=<span class="hljs-number">1024</span>)
+        pool.commit()
+
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            <span class="hljs-keyword">if</span> lane_id == <span class="hljs-number">0</span>:
+                T.ptx.mbarrier.init.shared.b64(mma_bar.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">1</span>)
+            T.ptx.tcgen05.alloc.cta_group__1.sync.aligned.shared__cta.b32(
+                tmem_addr.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">512</span>)
+
+        T.ptx.fence.proxy.async_.shared__cta()
+        T.ptx.fence.mbarrier_init.release.cluster()
+        T.cuda.cta_sync()
+
+        tmem = T.cuda.decl_tmem(tmem_addr[<span class="hljs-number">0</span>], ty_args=[T.Tensor((<span class="hljs-number">128</span>, <span class="hljs-number">512</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;tmem&quot;</span>, layout=TileLayout(S[(<span class="hljs-number">128</span>, <span class="hljs-number">512</span>) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]))])
+
+        phase_mma: T.int32 = <span class="hljs-number">0</span>
+        m_st = T.meta_var(bx * BLK_M)
+        n_st = T.meta_var(by * BLK_N)
+
+        <span class="hljs-comment"># === K-loop: iterate over K in chunks of BLK_K ===</span>
+        <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> T.serial(K_TILES):   <span class="hljs-comment"># serial device loop (keeps the full-K A/B parameters correctly shaped)</span>
+            <span class="hljs-comment"># Load the i-th K chunk</span>
+            <span class="hljs-keyword">for</span> copy_col <span class="hljs-keyword">in</span> T.serial(BLK_K):
+                Asmem.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col] = A.sub[:, i*BLK_K:(i+<span class="hljs-number">1</span>)*BLK_K][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col]
+            <span class="hljs-keyword">for</span> copy_col <span class="hljs-keyword">in</span> T.serial(BLK_K):
+                Bsmem.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col] = B.sub[:, i*BLK_K:(i+<span class="hljs-number">1</span>)*BLK_K][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col]
+
+            T.ptx.fence.proxy.async_.shared__cta()
+            T.cuda.cta_sync()
+
+            <span class="hljs-comment"># MMA: accum=False for first tile, True for rest</span>
+            <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+                <span class="hljs-keyword">if</span> T.cuda.elect_sync():
+                    Tx.apply(
+                        T.ptx[<span class="hljs-string">&quot;tcgen05.mma.cta_group::1.kind::f16&quot;</span>],
+                        tmem.sub[:, :BLK_N].rearrange(<span class="hljs-string">&quot;(mr m) (nr n) -&gt; mr nr m n&quot;</span>, m=<span class="hljs-number">128</span>, n=<span class="hljs-number">128</span>),
+                        Asmem.sub[:, :].rearrange(<span class="hljs-string">&quot;(mr m) (kr k) -&gt; mr kr m k&quot;</span>, m=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                        Bsmem.sub[:, :].rearrange(<span class="hljs-string">&quot;(nr n) (kr k) -&gt; nr kr n k&quot;</span>, n=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                        instruction_shape=(<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>), accum=i != <span class="hljs-number">0</span>)
+                    T.ptx.tcgen05.commit.cta_group__1.mbarrier__arrive__one.shared__cluster.b64(
+                        mma_bar.ptr_to([<span class="hljs-number">0</span>]))
+
+            <span class="hljs-comment"># Wait for MMA, then flip phase</span>
+            T.cuda.mbarrier_wait(mma_bar.ptr_to([<span class="hljs-number">0</span>]), phase_mma)
+            phase_mma ^= <span class="hljs-number">1</span>
+            T.cuda.cta_sync()  <span class="hljs-comment"># all warps finish before reusing the shared tile</span>
+
+        <span class="hljs-comment"># === Writeback (same as Step 1) ===</span>
+        Dreg = T.alloc_local((BLK_N,), acc_type)
+        Dreg_f16 = T.alloc_local((BLK_N,), d_type)
+        Dreg_wg = Dreg.view(<span class="hljs-number">128</span>, BLK_N,
+                            layout=TileLayout(S[(<span class="hljs-number">128</span>, BLK_N) : (<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)]))
+
+        T.ptx.tcgen05.fence__after_thread_sync()
+        Tx.apply(
+            T.ptx[<span class="hljs-string">&quot;tcgen05.ld.sync.aligned.32x32b.x128.b32&quot;</span>],
+            Dreg_wg.sub[:, :].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>),
+            tmem.sub[:, :BLK_N].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>), scope=<span class="hljs-string">&quot;warpgroup&quot;</span>)
+        T.ptx.tcgen05.wait__ld.sync.aligned()
+
+        <span class="hljs-keyword">for</span> cast_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+            Dreg_f16.sub[:][cast_col] = T.float16(Dreg.sub[:][cast_col])
+        m_thr = T.meta_var(m_st + warp_id * <span class="hljs-number">32</span> + lane_id)
+        <span class="hljs-keyword">for</span> store_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+            D.sub[m_thr, n_st : n_st + BLK_N][store_col] = Dreg_f16.sub[:][store_col]
+
+        T.cuda.cta_sync()
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            T.ptx.tcgen05.relinquish_alloc_permit.cta_group__1.sync.aligned()
+            T.ptx.tcgen05.dealloc.cta_group__1.sync.aligned.b32(tmem_addr[<span class="hljs-number">0</span>], <span class="hljs-number">512</span>)
+
+    <span class="hljs-keyword">return</span> kernel
+</code></pre>
+<hr>
+<h2 id="步骤-3空间分块多-cta">步骤 3：空间分块（多 CTA）</h2>
+<p>步骤 2 允许 $K$ 超过 64，但仍然要求 <code>M=N=128</code>，因此只能计算单个 $128\times128$ 输出分块。真实的 GEMM 问题通常具有大得多的 $M$ 和 $N$ 维度。步骤 3 将 $M\times N$ 的输出矩阵划分为若干 $128\times128$ 分块，并为每个分块启动一个 CTA。</p>
+<p>前两个步骤使用的 Grid 仅包含一个 CTA。由于输出分块现在同时沿 $M$ 和 $N$ 两个方向排布，步骤 3 采用二维 Grid。CTA 的坐标 <code>(bx, by)</code> 标识了它所负责计算的输出分块的行索引和列索引。</p>
+<p>例如，当 <code>M=N=256, K=256</code> 时，输出矩阵包含一个 $2\times2$ 的分块阵列。因此 Grid 的形状为 $2\times2$，共包含 4 个 CTA。每个 CTA 计算一个输出分块，并在内部执行步骤 2 中的 $K$ 维循环。</p>
+<div class="callout"><p><strong>步骤 3 执行结构</strong></p>
+<ul>
+<li><strong>作用域（Scope）</strong>：二维 CTA Grid，每个 CTA 负责一个 $128 \times 128$ 输出分块。</li>
+<li><strong>布局（Layout）</strong>：保持不变；在每个 CTA 内部，仍采用与步骤 2 相同的 SMEM / TMEM / 寄存器通路。</li>
+<li><strong>派发（Dispatch）</strong>：保持不变。</li>
+</ul>
+</div>
+<h3 id="grid-映射">Grid 映射</h3>
+<p>Grid 的形状为：</p>
+<pre><code class="hljs language-text">[M // BLK_M, N // BLK_N]
+</code></pre>
+<p>对于 CTA <code>(bx, by)</code>，定义其起始偏移为：</p>
+<pre><code class="hljs language-text">m_st = bx * BLK_M
+n_st = by * BLK_N
+</code></pre>
+<p>该 CTA 计算输出子块：</p>
+<pre><code class="hljs language-text">D[m_st : m_st + BLK_M, n_st : n_st + BLK_N]
+</code></pre>
+<p>在每次 $K$ 维迭代中，它加载以下输入切片：</p>
+<pre><code class="hljs language-text">A[m_st : m_st + BLK_M, k : k + BLK_K]
+B[n_st : n_st + BLK_N, k : k + BLK_K]
+</code></pre>
+<p>这一索引关系直接源自 <code>D = A @ B.T</code>：<code>bx</code> 选择 $A$ 和 $D$ 的行，而 <code>by</code> 选择 $B$ 的行；经过 <code>B.T</code> 转置语义后，这些行恰好对应于 $D$ 的列。</p>
+<p>具有相同 <code>bx</code> 的 CTA 会读取相同的 $A$ 分块，而具有相同 <code>by</code> 的 CTA 会读取相同的 $B$ 分块。当前版本并未在 CTA 之间显式共享这些分块。</p>
+<h3 id="完整-kernel-3">完整 Kernel</h3>
+<p>这一版本的 Kernel 依然以步骤 2 为基础，仅做两处修改：Grid 形状与每个 CTA 的起始偏移。内部的 $K$ 维循环和写回逻辑完全保持不变。导入语句也完全相同：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> tvm_tirx
+<span class="hljs-keyword">from</span> tvm_tirx.script <span class="hljs-keyword">import</span> tirx <span class="hljs-keyword">as</span> T
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.script <span class="hljs-keyword">import</span> tile <span class="hljs-keyword">as</span> Tx
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.layout <span class="hljs-keyword">import</span> mma_shared_layout, SwizzleMode
+<span class="hljs-keyword">from</span> tvm_tirx.tirx.layout <span class="hljs-keyword">import</span> TileLayout, S
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.axis <span class="hljs-keyword">import</span> TLane, TCol, tid_in_wg
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.lang <span class="hljs-keyword">import</span> SMEMPool
+</code></pre>
+<p>Grid 变为 <code>[M // BLK_M, N // BLK_N]</code> 而非 <code>[1, 1]</code>，且加载与存储均按 CTA 自身的 <code>m_st</code> 和 <code>n_st</code> 进行偏移：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">hgemm_v3</span>(<span class="hljs-params">M, N, K</span>):
+    a_type = <span class="hljs-string">&quot;float16&quot;</span>
+    b_type = <span class="hljs-string">&quot;float16&quot;</span>
+    d_type = <span class="hljs-string">&quot;float16&quot;</span>
+    acc_type = <span class="hljs-string">&quot;float32&quot;</span>
+
+    BLK_M, BLK_N, BLK_K = <span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">64</span>
+    K_TILES = K // BLK_K
+
+    A_layout = mma_shared_layout(a_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_M, BLK_K))
+    B_layout = mma_shared_layout(b_type, SwizzleMode.SWIZZLE_128B_ATOM, (BLK_N, BLK_K))
+
+<span class="hljs-meta">    @T.function</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">kernel</span>(<span class="hljs-params">
+        A: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, K</span>), a_type</span>),
+        B: T.Tensor(<span class="hljs-params">(<span class="hljs-params">N, K</span>), b_type</span>),
+        D: T.Tensor(<span class="hljs-params">(<span class="hljs-params">M, N</span>), d_type</span>),
+    </span>):
+        T.device_entry(launch=T.cuda.LaunchConfig(grid=[M // BLK_M, N // BLK_N], block=<span class="hljs-number">128</span>))
+        <span class="hljs-comment"># 2D grid: one CTA per 128x128 output tile</span>
+        bx, by = (T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>), T.cuda.block_idx(<span class="hljs-string">&quot;y&quot;</span>))
+        wg_id = T.cuda.warpgroup_id()
+        warp_id = T.cuda.warp_in_warpgroup()
+        lane_id = T.cuda.lane_id()
+
+        pool = SMEMPool()
+        tmem_addr = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint32&quot;</span>)
+        mma_bar = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>, align=<span class="hljs-number">8</span>)
+        pool.move_base_to(<span class="hljs-number">1024</span>)
+        Asmem = pool.alloc((BLK_M, BLK_K), a_type, layout=A_layout, align=<span class="hljs-number">1024</span>)
+        Bsmem = pool.alloc((BLK_N, BLK_K), b_type, layout=B_layout, align=<span class="hljs-number">1024</span>)
+        pool.commit()
+
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            <span class="hljs-keyword">if</span> lane_id == <span class="hljs-number">0</span>:
+                T.ptx.mbarrier.init.shared.b64(mma_bar.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">1</span>)
+            T.ptx.tcgen05.alloc.cta_group__1.sync.aligned.shared__cta.b32(
+                tmem_addr.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">512</span>)
+
+        T.ptx.fence.proxy.async_.shared__cta()
+        T.ptx.fence.mbarrier_init.release.cluster()
+        T.cuda.cta_sync()
+
+        tmem = T.cuda.decl_tmem(tmem_addr[<span class="hljs-number">0</span>], ty_args=[T.Tensor((<span class="hljs-number">128</span>, <span class="hljs-number">512</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;tmem&quot;</span>, layout=TileLayout(S[(<span class="hljs-number">128</span>, <span class="hljs-number">512</span>) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]))])
+
+        phase_mma: T.int32 = <span class="hljs-number">0</span>
+
+        <span class="hljs-comment"># Per-CTA tile offsets</span>
+        m_st = T.meta_var(bx * BLK_M)
+        n_st = T.meta_var(by * BLK_N)
+
+        <span class="hljs-comment"># K-loop with offset A and B slices</span>
+        <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> T.serial(K_TILES):   <span class="hljs-comment"># serial device loop (keeps the full-K A/B parameters correctly shaped)</span>
+            <span class="hljs-keyword">for</span> copy_col <span class="hljs-keyword">in</span> T.serial(BLK_K):
+                Asmem.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col] = A.sub[m_st:m_st+BLK_M, i*BLK_K:(i+<span class="hljs-number">1</span>)*BLK_K][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col]
+            <span class="hljs-keyword">for</span> copy_col <span class="hljs-keyword">in</span> T.serial(BLK_K):
+                Bsmem.sub[:, :][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col] = B.sub[n_st:n_st+BLK_N, i*BLK_K:(i+<span class="hljs-number">1</span>)*BLK_K][warp_id * <span class="hljs-number">32</span> + lane_id, copy_col]
+
+            T.ptx.fence.proxy.async_.shared__cta()
+            T.cuda.cta_sync()
+
+            <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+                <span class="hljs-keyword">if</span> T.cuda.elect_sync():
+                    Tx.apply(
+                        T.ptx[<span class="hljs-string">&quot;tcgen05.mma.cta_group::1.kind::f16&quot;</span>],
+                        tmem.sub[:, :BLK_N].rearrange(<span class="hljs-string">&quot;(mr m) (nr n) -&gt; mr nr m n&quot;</span>, m=<span class="hljs-number">128</span>, n=<span class="hljs-number">128</span>),
+                        Asmem.sub[:, :].rearrange(<span class="hljs-string">&quot;(mr m) (kr k) -&gt; mr kr m k&quot;</span>, m=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                        Bsmem.sub[:, :].rearrange(<span class="hljs-string">&quot;(nr n) (kr k) -&gt; nr kr n k&quot;</span>, n=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+                        instruction_shape=(<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>), accum=i != <span class="hljs-number">0</span>)
+                    T.ptx.tcgen05.commit.cta_group__1.mbarrier__arrive__one.shared__cluster.b64(
+                        mma_bar.ptr_to([<span class="hljs-number">0</span>]))
+
+            T.cuda.mbarrier_wait(mma_bar.ptr_to([<span class="hljs-number">0</span>]), phase_mma)
+            phase_mma ^= <span class="hljs-number">1</span>
+            T.cuda.cta_sync()  <span class="hljs-comment"># all warps finish before reusing the shared tile</span>
+
+        <span class="hljs-comment"># Writeback to the correct output tile</span>
+        Dreg = T.alloc_local((BLK_N,), acc_type)
+        Dreg_f16 = T.alloc_local((BLK_N,), d_type)
+        Dreg_wg = Dreg.view(<span class="hljs-number">128</span>, BLK_N,
+                            layout=TileLayout(S[(<span class="hljs-number">128</span>, BLK_N) : (<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)]))
+
+        T.ptx.tcgen05.fence__after_thread_sync()
+        Tx.apply(
+            T.ptx[<span class="hljs-string">&quot;tcgen05.ld.sync.aligned.32x32b.x128.b32&quot;</span>],
+            Dreg_wg.sub[:, :].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>),
+            tmem.sub[:, :BLK_N].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">128</span>), scope=<span class="hljs-string">&quot;warpgroup&quot;</span>)
+        T.ptx.tcgen05.wait__ld.sync.aligned()
+
+        <span class="hljs-keyword">for</span> cast_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+            Dreg_f16.sub[:][cast_col] = T.float16(Dreg.sub[:][cast_col])
+        m_thr = T.meta_var(m_st + warp_id * <span class="hljs-number">32</span> + lane_id)
+        <span class="hljs-keyword">for</span> store_col <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">128</span>):
+            D.sub[m_thr, n_st:n_st+BLK_N][store_col] = Dreg_f16.sub[:][store_col]
+
+        T.cuda.cta_sync()
+        <span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+            T.ptx.tcgen05.relinquish_alloc_permit.cta_group__1.sync.aligned()
+            T.ptx.tcgen05.dealloc.cta_group__1.sync.aligned.b32(tmem_addr[<span class="hljs-number">0</span>], <span class="hljs-number">512</span>)
+
+    <span class="hljs-keyword">return</span> kernel
+</code></pre>
+<h2 id="练习题">练习题</h2>
+<ol>
+<li>在步骤 1–3 中，CTA 线程会在 MMA 之前将 $A$ 和 $B$ 分块搬运到 SMEM。为什么在 <code>Tx.apply</code> 读取这些 SMEM 分块之前，Kernel 必须执行 <code>T.cuda.cta_sync()</code>？</li>
+<li>在步骤 2 中，如果从 $K$ 维循环中移除 <code>phase_mma ^= 1</code> 会发生什么？Kernel 还会等待每一次 MMA 吗，还是后续的等待会过早放行？</li>
+<li>当 <code>M=N=4096</code> 且 <code>BLK_M=BLK_N=128</code> 时，步骤 3 的 Grid 形状是什么，总共启动了多少个 CTA？对于 CTA <code>(bx, by)</code>，哪些其他 CTA 会独立地读取相同的 $A$ 分块，哪些会独立地读取相同的 $B$ 分块？当前 Kernel 是否显式共享了这些数据？</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../tirx-layout-api/"><span class="pager-dir">← 上一章 (Ch 11)</span><span class="pager-title">TIRx Layout API 详解</span></a>
+        <a class="pager-card next" href="../gemm-async/"><span class="pager-dir">下一章 (Ch 13) →</span><span class="pager-title">GEMM II：TMA 多级异步流水</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#gemm">GEMM</a></li><li class="toc-h3"><a href="#gemm-数据通路">GEMM 数据通路</a></li><li class="toc-h2"><a href="#优化路线">优化路线</a></li><li class="toc-h2"><a href="#步骤-1顺序单分块-gemm">步骤 1：顺序单分块 GEMM</a></li><li class="toc-h3"><a href="#单分块数据流">单分块数据流</a></li><li class="toc-h3"><a href="#首个-kernel-的四个组成部分">首个 Kernel 的四个组成部分</a></li><li class="toc-h3"><a href="#完整-kernel">完整 Kernel</a></li><li class="toc-h3"><a href="#单分块-kernel-的局限">单分块 Kernel 的局限</a></li><li class="toc-h2"><a href="#步骤-2k-维循环累加">步骤 2：K 维循环累加</a></li><li class="toc-h3"><a href="#沿-k-维累加">沿 K 维累加</a></li><li class="toc-h3"><a href="#完整-kernel-2">完整 Kernel</a></li><li class="toc-h2"><a href="#步骤-3空间分块多-cta">步骤 3：空间分块（多 CTA）</a></li><li class="toc-h3"><a href="#grid-映射">Grid 映射</a></li><li class="toc-h3"><a href="#完整-kernel-3">完整 Kernel</a></li><li class="toc-h2"><a href="#练习题">练习题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

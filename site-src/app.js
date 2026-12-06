@@ -1,0 +1,426 @@
+// Theme management
+(function initTheme() {
+  const saved = localStorage.getItem('sb-theme');
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  if (saved === 'dark' || (!saved && prefersDark)) {
+    document.documentElement.classList.add('dark');
+  }
+})();
+
+document.addEventListener('DOMContentLoaded', () => {
+  // Theme toggle
+  const themeBtn = document.getElementById('themeToggle');
+  function syncThemeLabel() {
+    if (!themeBtn) return;
+    const isDark = document.documentElement.classList.contains('dark');
+    themeBtn.textContent = isDark ? '☀ 浅色' : '☾ 深色';
+  }
+  syncThemeLabel();
+  if (themeBtn) {
+    themeBtn.addEventListener('click', () => {
+      document.documentElement.classList.toggle('dark');
+      localStorage.setItem('sb-theme', document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+      syncThemeLabel();
+      window.dispatchEvent(new Event('sb-themechange'));
+    });
+  }
+
+  // Mobile sidebar drawer
+  const menuBtn = document.getElementById('menuToggle');
+  const sidebar = document.getElementById('sidebarNav');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  function setDrawer(open) {
+    if (!sidebar || !backdrop) return;
+    sidebar.classList.toggle('open', open);
+    backdrop.hidden = !open;
+  }
+  if (menuBtn) menuBtn.addEventListener('click', () => setDrawer(!sidebar.classList.contains('open')));
+  if (backdrop) backdrop.addEventListener('click', () => setDrawer(false));
+
+  // Reading progress bar
+  const progress = document.getElementById('readProgress');
+  if (progress) {
+    window.addEventListener('scroll', () => {
+      const h = document.documentElement;
+      const pct = (h.scrollTop / Math.max(1, h.scrollHeight - h.clientHeight)) * 100;
+      progress.style.width = `${Math.min(100, pct)}%`;
+    }, { passive: true });
+  }
+
+  // Inline footnotes toggle
+  document.querySelectorAll('.fn-ref').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-fn');
+      const box = document.getElementById(`fn-inline-${id}`);
+      if (box) box.hidden = !box.hidden;
+    });
+  });
+
+  // Back-links from bottom footnotes/references: auto-open ancestor <details> if needed
+  document.querySelectorAll('.fn-back').forEach(link => {
+    link.addEventListener('click', () => {
+      const targetId = link.getAttribute('href').slice(1);
+      const target = document.getElementById(targetId);
+      if (!target) return;
+      let parent = target.parentElement;
+      while (parent) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+        parent = parent.parentElement;
+      }
+    });
+  });
+
+  // Code copy buttons
+  document.querySelectorAll('.prose pre').forEach(pre => {
+    if (pre.parentElement && pre.parentElement.classList.contains('code-block-wrap')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'code-block-wrap';
+    pre.parentNode.insertBefore(wrap, pre);
+    wrap.appendChild(pre);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'copy-code-btn';
+    btn.textContent = '复制';
+    btn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(pre.innerText);
+        btn.textContent = '已复制 ✓';
+        setTimeout(() => (btn.textContent = '复制'), 1500);
+      } catch {
+        btn.textContent = '复制失败';
+      }
+    });
+    wrap.appendChild(btn);
+  });
+
+  // Image lightbox zoom
+  const lightbox = document.getElementById('imgLightbox');
+  const lbImg = document.getElementById('lightboxImg');
+  if (lightbox && lbImg) {
+    document.querySelectorAll('.book-figure img').forEach(img => {
+      img.addEventListener('click', () => {
+        lbImg.src = img.src;
+        lbImg.alt = img.alt || '';
+        lightbox.hidden = false;
+      });
+    });
+    lightbox.addEventListener('click', () => { lightbox.hidden = true; });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') lightbox.hidden = true; });
+  }
+
+  // Scroll-spy for right TOC
+  const tocLinks = Array.from(document.querySelectorAll('.toc-list a'));
+  if (tocLinks.length) {
+    const headings = tocLinks
+      .map(a => document.getElementById(a.getAttribute('href').slice(1)))
+      .filter(Boolean);
+    const spy = () => {
+      let current = headings[0];
+      for (const h of headings) {
+        if (h.getBoundingClientRect().top <= 110) current = h;
+      }
+      tocLinks.forEach(a => a.classList.toggle('active', current && a.getAttribute('href') === `#${current.id}`));
+    };
+    window.addEventListener('scroll', spy, { passive: true });
+    spy();
+  }
+});
+
+
+// ===== MathJax 3 Copy-TeX (drag selection + double-click copy) =====
+(function initMathJaxCopyTex() {
+  let toastTimer = null;
+  function showToast(msg) {
+    let el = document.getElementById('latexCopyToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'latexCopyToast';
+      el.className = 'copy-toast';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+  }
+
+  function formatTex(tex, isDisplay) {
+    const clean = (tex || '').trim();
+    if (!clean) return '';
+    return isDisplay ? `\n$$\n${clean}\n$$\n` : `$${clean}$`;
+  }
+
+  function annotateMathJax() {
+    const mj = window.MathJax;
+    if (!mj || !mj.startup || !mj.startup.document || !mj.startup.document.getMathItemsWithin) return false;
+    try {
+      const items = mj.startup.document.getMathItemsWithin(document.body);
+      for (const item of items) {
+        const root = item && item.typesetRoot;
+        if (!root) continue;
+        if (root.dataset.tex !== item.math) {
+          root.dataset.tex = item.math || '';
+          root.dataset.display = item.display ? '1' : '0';
+          if (!root.getAttribute('title')) root.setAttribute('title', '双击复制 LaTeX 源码');
+        }
+      }
+      return items.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  function closestMjx(node) {
+    const el = node && node.nodeType === 1 ? node : node && node.parentElement;
+    return el && el.closest ? el.closest('mjx-container') : null;
+  }
+
+  function copyFallback(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch {}
+    ta.remove();
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    // Watch for MathJax inserting mjx-container asynchronously
+    const obs = new MutationObserver((muts) => {
+      for (const m of muts) {
+        for (const n of m.addedNodes) {
+          if (n.nodeType === 1 && (n.tagName === 'MJX-CONTAINER' || (n.querySelector && n.querySelector('mjx-container')))) {
+            annotateMathJax();
+            return;
+          }
+        }
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+    if (window.MathJax && window.MathJax.startup && window.MathJax.startup.promise) {
+      window.MathJax.startup.promise.then(annotateMathJax).catch(() => {});
+    }
+  });
+
+  // 1) Drag-selection copy: preserve inline $...$ and display $$...$$ LaTeX
+  document.addEventListener('copy', (e) => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    annotateMathJax();
+
+    const range = sel.getRangeAt(0).cloneRange();
+    const startMjx = closestMjx(range.startContainer);
+    const endMjx = closestMjx(range.endContainer);
+
+    // Selection wholly inside a single formula
+    if (startMjx && startMjx === endMjx && startMjx.dataset.tex) {
+      const out = formatTex(startMjx.dataset.tex, startMjx.dataset.display === '1').trim();
+      if (out && e.clipboardData) {
+        e.clipboardData.setData('text/plain', out);
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (startMjx) range.setStartBefore(startMjx);
+    if (endMjx) range.setEndAfter(endMjx);
+
+    const frag = range.cloneContents();
+    const mjxNodes = frag.querySelectorAll('mjx-container[data-tex]');
+    if (!mjxNodes.length) return; // Plain text / code selection -> keep native copy
+
+    mjxNodes.forEach((node) => {
+      const tex = formatTex(node.dataset.tex, node.dataset.display === '1');
+      node.replaceWith(document.createTextNode(tex));
+    });
+    frag.querySelectorAll('mjx-assistive-mml').forEach((n) => n.remove());
+
+    const tmp = document.createElement('div');
+    tmp.style.cssText = 'position:fixed;left:-99999px;top:0;opacity:0;pointer-events:none;';
+    tmp.appendChild(frag);
+    document.body.appendChild(tmp);
+    const text = (tmp.innerText || tmp.textContent || '').replace(/\n{3,}/g, '\n\n');
+    tmp.remove();
+
+    if (e.clipboardData) {
+      e.clipboardData.setData('text/plain', text);
+      e.preventDefault();
+    }
+  });
+
+  // 2) Double-click any formula to copy its LaTeX directly
+  document.addEventListener('dblclick', async (e) => {
+    const mjx = closestMjx(e.target);
+    if (!mjx) return;
+    annotateMathJax();
+    if (!mjx.dataset.tex) return;
+    const out = formatTex(mjx.dataset.tex, mjx.dataset.display === '1').trim();
+    if (!out) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(out);
+      } else {
+        copyFallback(out);
+      }
+      const preview = out.length > 42 ? out.slice(0, 42) + '…' : out;
+      showToast(`已复制 LaTeX：${preview}`);
+    } catch {
+      copyFallback(out);
+      showToast('已复制 LaTeX 源码');
+    }
+  });
+
+  // 3) Real-time visual highlight for MathJax formulas inside active text selection
+  const selectedMjx = new Set();
+  function clearSelectedMjx() {
+    selectedMjx.forEach((el) => el.classList.remove('mjx-selected'));
+    selectedMjx.clear();
+  }
+  function syncSelectedMjx() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      if (selectedMjx.size) clearSelectedMjx();
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const next = new Set();
+    const sMjx = closestMjx(range.startContainer);
+    const eMjx = closestMjx(range.endContainer);
+    if (sMjx) next.add(sMjx);
+    if (eMjx) next.add(eMjx);
+    const ancestor = range.commonAncestorContainer;
+    const scope = ancestor && ancestor.nodeType === 1 ? ancestor : ancestor && ancestor.parentElement;
+    if (scope && scope.querySelectorAll) {
+      const list = scope.querySelectorAll('mjx-container');
+      for (let i = 0; i < list.length; i++) {
+        const el = list[i];
+        try {
+          if (range.intersectsNode(el)) next.add(el);
+        } catch {}
+      }
+    }
+    selectedMjx.forEach((el) => {
+      if (!next.has(el)) {
+        el.classList.remove('mjx-selected');
+        selectedMjx.delete(el);
+      }
+    });
+    next.forEach((el) => {
+      if (!selectedMjx.has(el)) {
+        el.classList.add('mjx-selected');
+        selectedMjx.add(el);
+      }
+    });
+  }
+  document.addEventListener('selectionchange', syncSelectedMjx);
+})();
+
+
+// ===== Local Reading Progress Memory (per-page & version-switch restore) =====
+(function initReadingPositionMemory() {
+  function normPath(p) {
+    return (p || '/').replace(/index\.html$/, '').replace(/\/+$/, '/') || '/';
+  }
+  const pagePath = normPath(location.pathname);
+  const STORE_KEY = 'readpos:' + pagePath;
+  const SWITCH_KEY = 'readpos:switch-hint';
+
+  function getMaxScroll() {
+    const h = document.documentElement;
+    return Math.max(1, h.scrollHeight - h.clientHeight);
+  }
+
+  function saveNow() {
+    try {
+      const y = Math.round(window.scrollY || document.documentElement.scrollTop || 0);
+      if (y <= 15) {
+        localStorage.removeItem(STORE_KEY);
+      } else {
+        const pct = Math.min(1, Math.max(0, y / getMaxScroll()));
+        localStorage.setItem(STORE_KEY, JSON.stringify({ y, pct, ts: Date.now() }));
+      }
+    } catch {}
+  }
+
+  // Save immediately before any same-origin navigation (sidebar, pager, in-text links, version switch)
+  document.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a || !a.href) return;
+    try {
+      const targetUrl = new URL(a.href, location.href);
+      if (targetUrl.origin !== location.origin) return;
+      const targetPath = normPath(targetUrl.pathname);
+      if (targetPath === pagePath) return; // in-page anchor
+      saveNow();
+      // Only attach proportional hint when switching Guide <-> Full of the same chapter
+      if (a.matches('.version-switch a, .chapter-meta a')) {
+        const y = window.scrollY || 0;
+        if (y > 60) {
+          const pct = Math.min(1, Math.max(0, y / getMaxScroll()));
+          sessionStorage.setItem(SWITCH_KEY, JSON.stringify({ target: targetPath, pct, ts: Date.now() }));
+        }
+      }
+    } catch {}
+  });
+
+  let saveTimer = null;
+  window.addEventListener('scroll', () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 180);
+  }, { passive: true });
+  window.addEventListener('pagehide', saveNow);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveNow();
+  });
+
+  // Restore saved position (unless navigating to a specific #hash anchor)
+  if (location.hash) return;
+
+  let saved = null;
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) saved = JSON.parse(raw);
+  } catch {}
+
+  let switchHint = null;
+  try {
+    const rawHint = sessionStorage.getItem(SWITCH_KEY);
+    if (rawHint) {
+      const parsed = JSON.parse(rawHint);
+      if (parsed && parsed.target === pagePath && Date.now() - parsed.ts < 15000) {
+        switchHint = parsed;
+      }
+      sessionStorage.removeItem(SWITCH_KEY);
+    }
+  } catch {}
+
+  if ((!saved || !(saved.y > 60)) && !switchHint) return;
+  if ('scrollRestoration' in history) { try { history.scrollRestoration = 'manual'; } catch {} }
+
+  let userInteracted = false;
+  const markInteracted = () => { userInteracted = true; };
+  ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach((ev) => {
+    window.addEventListener(ev, markInteracted, { passive: true, once: true });
+  });
+
+  function applyRestore() {
+    if (userInteracted) return;
+    const targetY = (saved && saved.y > 60)
+      ? Math.min(saved.y, getMaxScroll())
+      : Math.round((switchHint ? switchHint.pct : 0) * getMaxScroll());
+    if (targetY > 60) {
+      window.scrollTo({ top: targetY, behavior: 'instant' });
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    requestAnimationFrame(applyRestore);
+    setTimeout(applyRestore, 150);
+    if (window.MathJax && window.MathJax.startup && window.MathJax.startup.promise) {
+      window.MathJax.startup.promise.then(() => {
+        setTimeout(applyRestore, 60);
+      }).catch(() => {});
+    }
+  });
+})();

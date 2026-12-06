@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 15 章：FlashAttention-4——Blackwell 双 MMA 与在线 Softmax · 交互精学版 · Modern GPU Programming</title>
+  <meta name="description" content="双 MMA 流水编排、Online Softmax 重缩放与指数隐藏、因果掩码与 GQA 实现" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../flash-attention/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link active" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 15 · 交互精学版</div>
+        <h1 class="chapter-title">第 15 章：FlashAttention-4——Blackwell 双 MMA 与在线 Softmax</h1>
+        <p class="chapter-subtitle">双 MMA 流水编排、Online Softmax 重缩放与指数隐藏、因果掩码与 GQA 实现</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../../flash-attention/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>精学导航：从 GEMM 到 Blackwell FlashAttention-4 的架构跃迁</strong></p>
+<p>如果说 Blackwell GEMM 是把 <strong>TMA → SMEM → <code>tcgen05.mma</code> → TMEM → Epilogue</strong> 打造成一条笔直的硬件高速公路，那么 FlashAttention-4（FA4）则是在两条高速矩阵乘（<code>QKᵀ MMA</code> 与 <code>PV MMA</code>）之间强行嵌入了一座<strong>片上非线性转换枢纽（在线 Softmax + 条件重缩放）</strong>。读懂本章的关键在于抓牢四条硬件级主线：</p>
+<ol>
+<li><strong>数学不变量</strong>：延迟重缩放（Delayed Rescaling，$\tau=8$）如何在不破坏 Softmax 精确性的前提下，把绝大多数 <code>O</code> 的 TMEM 往返访问直接砍掉；</li>
+<li><strong>执行单元协同</strong>：为何仅靠 <code>exp2</code> 仍会卡死在 MUFU 吞吐瓶颈上，以及如何把指数求值拆给 <strong>MUFU + FP32 FMA 三次多项式</strong>并发消化；</li>
+<li><strong>存储时空复用</strong>：512 列 TMEM 如何在不增加 1 比特容量的前提下，让 <code>P0/P1</code> 复写 <code>S0/S1</code> 的后半区，并靠 <code>K_SPLIT</code>（96+32 / 64+64）实现两段 PV MMA 提前点火；</li>
+<li><strong>结构零拷贝特化</strong>：因果掩码的块级跳过与位掩码谓词化（<code>mask_r2p</code>），以及 GQA 如何借 TMA 4D 视图把多个查询头无痛折叠进 <code>128 × 128</code> 矩阵行维度。</li>
+</ol>
+</div>
+<h2 id="1-算法本质在线-softmax-与延迟重缩放的严格推导">1. 算法本质：在线 Softmax 与延迟重缩放的严格推导</h2>
+<p>标准自注意力对长度为 $L$、头维度为 $d$ 的单头输入 $Q, K, V \in \mathbb{R}^{L \times d}$ 计算：</p>
+<p>\[O = \mathrm{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d}}\right)V\]</p>
+<p>若显式物化分数矩阵 $S = QK^{\top} \in \mathbb{R}^{L \times L}$，仅 fp32 存储就需 $4L^2$ 字节（当 $L=16384$ 时单头即达 $1\text{ GiB}$），HBM 读写带宽立刻成为二次方增长的绝对瓶颈。FlashAttention 固定一个查询块 $Q_{\text{block}} \in \mathbb{R}^{B_M \times d}$，流式遍历键/值块 $(K^{(t)}, V^{(t)}) \in \mathbb{R}^{B_N \times d}$，每行仅维护三个片上状态：指数参考基准 $r_i$、未归一化分母 $\ell_i$（<code>row_sum</code>）与未归一化输出累加器 $o_i$（<code>O</code>）。</p>
+<h3 id="11-base-2-改写与延迟重缩放不变量证明">1.1 Base-2 改写与延迟重缩放不变量证明</h3>
+<p>硬件无原生自然指数指令，仅提供以 2 为底的快速近似指令 <code>ex2.approx.ftz.f32</code>。令缩放系数：</p>
+<p>\[\alpha = \frac{\log_2(e)}{\sqrt{d}} \quad (\text{代码变量 } \texttt{scale\_log2})\]</p>
+<p>则任意分数 $s_{ij} = q_i \cdot k_j$ 相对参考基准 $r_i$ 的权重精确等价于：</p>
+<p>\[p_{ij} = \exp\!\left(\frac{s_{ij} - r_i}{\sqrt{d}}\right) = 2^{(s_{ij} - r_i)\alpha}\]</p>
+<p>设已处理前 $t-1$ 个 K/V 块（键索引集合 $\mathcal{J}_{t-1}$），且归纳假设当前状态满足<strong>相对参考基准 $r_{\mathrm{old}}$ 的精确不变量</strong>：</p>
+<p>\[\ell_i^{(t-1)} = \sum_{j \in \mathcal{J}_{t-1}} 2^{(s_{ij} - r_{\mathrm{old}})\alpha}, \qquad o_i^{(t-1)} = \sum_{j \in \mathcal{J}_{t-1}} 2^{(s_{ij} - r_{\mathrm{old}})\alpha} v_j\]</p>
+<p>注意：<strong>该不变量并不要求 $r_{\mathrm{old}}$ 等于历史精确最大值 $m_i^{\max}$！</strong> 只要分子 $o_i$ 与分母 $\ell_i$ 使用同一个 $r_{\mathrm{old}}$，最终相除 $o_i / \ell_i$ 时公因子 $2^{-r_{\mathrm{old}}\alpha}$ 严格约去。</p>
+<p>现在进入第 $t$ 个 K/V 块，测得块内行最大值 $m_{\mathrm{block}} = \max_{j \in \mathcal{B}_t} s_{ij}$，构造候选基准与 base-2 域有符号差值：</p>
+<p>\[r_c = \max(r_{\mathrm{old}}, m_{\mathrm{block}}), \qquad \delta = (r_{\mathrm{old}} - r_c)\alpha \le 0\]</p>
+<p>FA4 引入阈值 $\tau = \log_2(256) = 8$（<code>rescale_threshold = 8.0</code>），分两种分支维持上述不变量：</p>
+<ol>
+<li><strong>分支 A（延迟重缩放，$\delta \ge -8$）</strong>：保持 $r_{\mathrm{new}} = r_{\mathrm{old}}$，令 $a_{\mathrm{scale}} = 1$。当前块权重直接按旧基准求值 $p_{ij} = 2^{(s_{ij} - r_{\mathrm{old}})\alpha}$，直接累加：
+\[\ell_i^{(t)} = \ell_i^{(t-1)} + \sum_{j \in \mathcal{B}_t} p_{ij}, \qquad o_i^{(t)} = o_i^{(t-1)} + \sum_{j \in \mathcal{B}_t} p_{ij} v_j\]
+<strong>不变量显然保持</strong>，且<strong>完全无需触碰 TMEM 中的旧 $o_i^{(t-1)}$</strong>。</li>
+<li><strong>分支 B（触发重缩放，$\delta < -8$）</strong>：切换基准 $r_{\mathrm{new}} = r_c$，计算转换因子 $a_{\mathrm{scale}} = 2^{\delta} = 2^{(r_{\mathrm{old}} - r_c)\alpha}$。由指数律：
+\[2^{(s_{ij} - r_c)\alpha} = 2^{(s_{ij} - r_{\mathrm{old}})\alpha} \cdot 2^{(r_{\mathrm{old}} - r_c)\alpha} = 2^{(s_{ij} - r_{\mathrm{old}})\alpha} \cdot a_{\mathrm{scale}}\]
+先将旧状态乘以 $a_{\mathrm{scale}}$，再叠加新块贡献：
+\[\ell_i^{(t)} = a_{\mathrm{scale}}\,\ell_i^{(t-1)} + \sum_{j \in \mathcal{B}_t} 2^{(s_{ij} - r_c)\alpha}, \qquad o_i^{(t)} = a_{\mathrm{scale}}\,o_i^{(t-1)} + \sum_{j \in \mathcal{B}_t} 2^{(s_{ij} - r_c)\alpha} v_j\]
+合并求和区间 $\mathcal{J}_t = \mathcal{J}_{t-1} \cup \mathcal{B}_t$，不变量在新基准 $r_c$ 下依然严格成立。</li>
+</ol>
+<div class="callout"><p><strong>硬件精度视角：为什么阈值 $\tau$ 恰好取 $8$ 而不是 $16$ 或 $2$？</strong></p>
+<ul>
+<li><strong>上界约束（防 FP16 溢出）</strong>：Softmax 算出的 $P$ 必须从 FP32 转为 <strong>FP16</strong> 写回 TMEM 供 <code>tcgen05.mma</code> 消费。FP16 最大有限正规数为 $65504 \approx 2^{16}$。当 $-\delta \le 8$ 时，保留旧基准会导致当前块最大权重达到 $p_{\max} = 2^{-\delta} \le 2^8 = 256$，距离 FP16 上溢线仍有足足 $8$ bit 指数余量（$256 \ll 65504$）；若 $\tau$ 逼近 $16$，极易产生 <code>inf</code> 导致整行 <code>NaN</code>。</li>
+<li><strong>下界约束（防频繁 TMEM 往返）</strong>：基础在线 Softmax 等价于 $\tau = 0$，只要新块最大值比旧值大哪怕 $10^{-5}$ 就会触发一次代价高昂的 <code>O</code> 重缩放（TMEM → 寄存器 → 乘法 → TMEM）。取 $\tau = 8$ 允许 $256\times$ 的局部波动而不重缩放，实测可跳过绝大部分迭代的校正数据通路。</li>
+<li><strong>全掩码 <code>-inf</code> 保护与 LSE 还原</strong>：若某行迄今所有键都被因果掩码盖掉，则 $r_{\mathrm{new}} = -\infty$，直接算 $S - r_{\mathrm{new}}$ 会触发 $(-\infty)-(-\infty)=\text{NaN}$。因此引入 <code>row_max_safe = 0 if new_ref == -inf else new_ref</code>，使 $2^{-\infty} = 0$。全部块结束后，即使最终 $r_i \ne m_i^{\max}$，训练反向所需的对数求和指数仍可无损还原：
+\[\mathrm{LSE}_i = \ln\!\left(\sum_{j} \exp\!\left(\frac{s_{ij} - r_i}{\sqrt{d}}\right)\right) + \frac{r_i}{\sqrt{d}} = \ln(\mathrm{row\_sum}_i) + \frac{r_i}{\sqrt{d}}\]
+（注：当前前向参考内核仅写出 <code>O</code>，不写 <code>LSE</code>。）</li>
+</ul>
+</div>
+<h3 id="12-两级条件重缩放过滤器与-tmem-带宽节省量化">1.2 两级条件重缩放过滤器与 TMEM 带宽节省量化</h3>
+<p>在真实硬件上，延迟重缩放与 Warp 级投票构成<strong>两级过滤器</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>过滤层级</th>
+<th>硬件指令 / 机制</th>
+<th>作用域</th>
+<th>触发条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>一级（逐行过滤）</strong></td>
+<td><code>if acc_scale_ &gt;= -8.0: acc_scale = 1.0</code></td>
+<td>WG0/WG1 单线程（1 行）</td>
+<td>单行新旧基准差在 8 个 base-2 指数单位内</td>
+</tr>
+<tr>
+<td><strong>二级（Warp 级跳过）</strong></td>
+<td><code>T.ptx.vote_sync.any.pred(any_needs_rescale, acc_scale &lt; 1.0, 0xFFFFFFFF)</code></td>
+<td>WG2 单个 Warp（32 行）</td>
+<td>该 Warp 负责的全部 32 行均满足 <code>acc_scale == 1.0</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>一旦 <code>any_needs_rescale == 0</code>，该 WG2 Warp 直接跳过整个 TMEM 回读与写回循环——每个被跳过的 Warp 省去 $32 \text{ 行} \times 128 \text{ 列} \times 4\text{ B} \times 2\text{ (读+写)} = 32\text{ KiB}$ 的 TMEM 往返流量（整个 WG2 4 个 Warp 合计省去 <strong>$128\text{ KiB}$ / 迭代</strong>）与 $4096$ 次 FP32 乘法！</p>
+<p><strong>工程铁律</strong>：跳过数据通路<strong>绝对不能</strong>跳过同步协议。即便 <code>any_needs_rescale == 0</code>，WG2 的每个 Warp 仍必须执行 <code>p_o_rescale.arrive(i_q)</code> 与 <code>softmax_corr.empty.arrive(1 - i_q)</code>，否则 PV MMA 或另一个 Softmax Warpgroup 将永久死锁。</p>
+<hr>
+<h2 id="2-mufu-exp2-瓶颈分析与-fma-三次多项式并发重叠">2. MUFU <code>exp2</code> 瓶颈分析与 FMA 三次多项式并发重叠</h2>
+<p>将自然指数写成 <code>exp2</code> 只是代数恒等变形，<strong>并未消除指数计算吞吐瓶颈</strong>。在 Blackwell SM 上，Tensor Core 的算力相对于特殊函数单元（MUFU，执行 <code>ex2.approx.ftz.f32</code>）极度膨胀：</p>
+<h3 id="21-算力失衡的定量拆解">2.1 算力失衡的定量拆解</h3>
+<p>以单个 <code>128 × 128</code> 分数 Tile（<code>HEAD_DIM = 128</code>）处理一个 K/V 块为例：</p>
+<ul>
+<li><strong>两次 <code>tcgen05.mma</code> 的总 FLOPs</strong>：
+\[\text{FLOPs}_{\text{MMA}} = \underbrace{2 \times 128 \times 128 \times 128}_{QK^\top} + \underbrace{2 \times 128 \times 128 \times 128}_{PV} = 8{,}388{,}608\text{ FLOPs}\]</li>
+<li><strong>中间 Softmax 的指数求值次数</strong>：
+\[N_{\exp} = 128 \times 128 = 16{,}384\text{ 次}\]</li>
+<li><strong>MUFU 与 Tensor Core 的吞吐比失配</strong>：在 Blackwell 架构上，FP16 Tensor Core 算力相较 Hopper 再次倍增，而每 SM 的 MUFU 吞吐并未等比例扩容（单周期全 SM 仅能消化极少量 <code>ex2</code> 指令），而 FP32 FMA 流水线（CUDA Core）在 Softmax 期间则处于大量空闲状态！若全部 $16{,}384$ 个元素都挤在 MUFU 队列中，Softmax 的延迟将彻底超出两次 MMA 的执行时间，导致 Tensor Core 周期性饿死（stall）。</li>
+</ul>
+<h3 id="22-fma-三次多项式近似原理与-tirx-分流策略">2.2 FMA 三次多项式近似原理与 TIRx 分流策略</h3>
+<p>为了同时榨干 <strong>MUFU 流水线</strong> 与 <strong>FP32 FMA 流水线</strong>，FA4 将每个元素 $x = (s_{ij} - r_i)\alpha$ 的 $2^x$ 求值按比例分流：</p>
+<ul>
+<li><strong>路径 1（MUFU 硬件指令）</strong>：直接发射 <code>T.exp2(x)</code>（<code>ex2.approx.ftz.f32</code>）；</li>
+<li><strong>路径 2（FMA 软件模拟 <code>ex2_emulation_tile</code>）</strong>：将输入拆分为整数部分 $k = \lfloor x \rfloor$ 与小数部分 $u = x - k \in [0, 1)$，利用 IEEE-754 浮点指数域特性合成 $2^k$，并对 $2^u$ 在 $[0, 1)$ 上采用霍纳法则（Horner's scheme）展开三次极小极大（minimax）多项式：
+\[2^x = 2^k \cdot 2^u \approx 2^k \cdot \Big(c_0 + u\big(c_1 + u(c_2 + u c_3)\big)\Big)\]
+全程仅消耗 FP32 FMA 与整数位操作，完全不占用 MUFU 发射槽！</li>
+</ul>
+<p>审视 TIRx 源码中的实际分流谓词（每行 128 列拆为 4 个 32 列片段 <code>frag_idx ∈ {0,1,2,3}</code>，每对 2 个元素循环 <code>i ∈ [0, 16)</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> (i * <span class="hljs-number">2</span> % <span class="hljs-number">16</span> &lt; <span class="hljs-number">16</span> - <span class="hljs-number">2</span> * emu_pairs <span class="hljs-keyword">or</span> frag_idx &gt;= <span class="hljs-number">3</span>
+        <span class="hljs-keyword">or</span> frag_idx &lt; emu_start <span class="hljs-keyword">or</span> apply_mask):
+    s_chunk_local[idx] = T.exp2(s_chunk_local[idx])
+    s_chunk_local[idx + <span class="hljs-number">1</span>] = T.exp2(s_chunk_local[idx + <span class="hljs-number">1</span>])
+<span class="hljs-keyword">else</span>:
+    ex2_emulation_tile(s_chunk_local, idx, <span class="hljs-number">2</span>)
+</code></pre>
+<p>这四个 <code>or</code> 条件个个暗藏硬件微架构巧思：</p>
+<ol>
+<li><strong>周期交错配比（<code>i * 2 % 16 &lt; 16 - 2 * emu_pairs</code>）</strong>：在每 16 个连续元素（8 对）中，前 <code>8 - emu_pairs</code> 对走 MUFU，后 <code>emu_pairs</code> 对走 FMA 多项式。交错排布让硬件指令发射器在每个 16 元素窗口内同时向 MUFU 与 FMA 两个独立管线背靠背派发指令，最大化双发射/乱序重叠。</li>
+<li><strong>首尾片段限制（<code>frag_idx &lt; emu_start or frag_idx &gt;= 3</code>）</strong>：最后一个 32 列片段（<code>frag_idx == 3</code>）直接走低延迟硬件 <code>exp2</code>，避免临近写回 <code>P</code> 尾声时拖长多项式指令链，加速触发 <code>p_ready_2</code>。</li>
+<li><strong>掩码块回退（<code>or apply_mask</code>）</strong>：跨越因果边界的块包含大量 <code>-inf</code> 元素。硬件 <code>ex2.approx(-inf)</code> 原生返回 <code>0.0</code>，无需分支判断；而多项式模拟对 <code>-inf</code> 做减法/整数转换会产生 <code>NaN</code>。因此含掩码块全部安全回退至硬件 <code>exp2</code>。</li>
+</ol>
+<hr>
+<h2 id="3-warp-角色分工寄存器重分配与完整数据流">3. Warp 角色分工、寄存器重分配与完整数据流</h2>
+<p>Blackwell CTA 包含 <strong>4 个 Warpgroup（共 16 个 Warp，512 个线程）</strong>，每个角色高度特化，并通过 <code>setmaxnreg</code> 打破传统“每线程均分寄存器”的硬件牢笼。</p>
+<h3 id="31-静态角色矩阵与-setmaxnreg-寄存器账本">3.1 静态角色矩阵与 <code>setmaxnreg</code> 寄存器账本</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>线程组</th>
+<th>角色</th>
+<th style="text-align:right">每线程寄存器上限</th>
+<th style="text-align:right">组内总寄存器</th>
+<th>核心硬件通路</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>WG0</strong>（128 线程）</td>
+<td>Q stage 0 Softmax（因果模式兼 Epilogue）</td>
+<td style="text-align:right"><strong>200</strong></td>
+<td style="text-align:right">25,600</td>
+<td><code>tcgen05.ld</code> + MUFU/FMA + <code>tcgen05.st</code></td>
+</tr>
+<tr>
+<td><strong>WG1</strong>（128 线程）</td>
+<td>Q stage 1 Softmax（因果模式兼 Epilogue）</td>
+<td style="text-align:right"><strong>200</strong></td>
+<td style="text-align:right">25,600</td>
+<td><code>tcgen05.ld</code> + MUFU/FMA + <code>tcgen05.st</code></td>
+</tr>
+<tr>
+<td><strong>WG2</strong>（128 线程）</td>
+<td>O 校正（非因果模式兼 Epilogue）</td>
+<td style="text-align:right"><strong>64</strong></td>
+<td style="text-align:right">8,192</td>
+<td><code>tcgen05.ld</code> + FP32 Mul + <code>tcgen05.st</code></td>
+</tr>
+<tr>
+<td><strong>WG3</strong>（128 线程）</td>
+<td>Warp 0: MMA / Warp 1: TMA Load / Warp 2: TMA Store</td>
+<td style="text-align:right"><strong>48</strong></td>
+<td style="text-align:right">6,144</td>
+<td>单当选线程发射 TMA / <code>tcgen05.mma</code></td>
+</tr>
+<tr>
+<td><strong>CTA 合计（512 线程）</strong></td>
+<td>—</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right"><strong>65,536</strong></td>
+<td><strong>精准吃满单 SM 全部 65,536 个 32-bit 寄存器！</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为何必须动态重分配？</strong>
+WG0/WG1 每个线程独占分数矩阵一整行（<code>128</code> 个 fp32 值，仅 <code>s_chunk_buf</code> 就吃掉 <strong>128 个寄存器</strong>，再加上 64 个打包 fp16 的 <code>p_chunk_buf</code> 寄存器以及累加/临时变量，刚性需求逼近 200 寄存器/线程）。如果不做特化、给全部 512 线程统一分配 200 寄存器，总需求将高达 $512 \times 200 = 102{,}400 > 65{,}536$，直接触发海量寄存器溢出（spill to local memory）或无法启动 CTA！通过把纯指令发射角色 WG3 压到 48、轻量化校正角色 WG2 压到 64，省出的寄存器额度恰好补齐 WG0 与 WG1 的缺口：</p>
+<p>\[128 \times (200 + 200 + 64 + 48) = 128 \times 512 = 65{,}536\]</p>
+<h3 id="32-端到端-tile-原语与内存层级全景">3.2 端到端 Tile 原语与内存层级全景</h3>
+<p>与标准 GEMM 相比，FA4 多出了 <strong>Softmax 回读/写回 TMEM</strong>、<strong>带 TMEM 左操作数的 PV MMA</strong> 以及 <strong>WG2 的 TMEM 往返重缩放</strong> 三条新通路：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>数据搬运 / 计算路径</th>
+<th>TIRx 关键原语</th>
+<th>是否为 FA4 新增（相对 GEMM）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Load Q/K/V</strong></td>
+<td>GMEM → SMEM</td>
+<td><code>cp.async.bulk.tensor.4d...</code>（TMA 4D）</td>
+<td>否（但 Q 采用 GQA 4D 打包视图）</td>
+</tr>
+<tr>
+<td><strong>QKᵀ MMA</strong></td>
+<td>SMEM(Q, K) → TMEM(<code>S</code>)</td>
+<td><code>tcgen05.mma.cta_group::1.kind::f16</code> (<code>accum=False</code>)</td>
+<td>否</td>
+</tr>
+<tr>
+<td><strong>Softmax 读</strong></td>
+<td>TMEM(<code>S</code>) → 寄存器(<code>s_chunk_buf</code>)</td>
+<td><code>tcgen05.ld.sync.aligned.32x32b.x32.b32</code> × 4</td>
+<td><strong>是</strong>（4 次 32 列分片读满 128 列）</td>
+</tr>
+<tr>
+<td><strong>Softmax 写</strong></td>
+<td>寄存器(<code>p_chunk_buf</code>) → TMEM(<code>P</code> fp16)</td>
+<td><code>tcgen05.st.sync.aligned.32x32b.x16.b32</code> × 4 + <code>wait::st</code></td>
+<td><strong>是</strong>（拆为 <code>P_SPLIT_Q</code> 与 <code>4-P_SPLIT_Q</code> 两批）</td>
+</tr>
+<tr>
+<td><strong>PV MMA</strong></td>
+<td>TMEM(<code>P</code>) + SMEM(<code>V</code>) → TMEM(<code>O</code>)</td>
+<td><code>tcgen05.mma...</code> (<code>b_major=&quot;mn&quot;</code>, 两段 <code>K_SPLIT</code>)</td>
+<td><strong>是</strong>（A 操作数直接来自 TMEM！）</td>
+</tr>
+<tr>
+<td><strong>Correction</strong></td>
+<td>TMEM(<code>O</code>) → 寄存器 → TMEM(<code>O</code>)</td>
+<td><code>tcgen05.ld</code> / <code>*= acc_scale</code> / <code>tcgen05.st</code>（条件执行）</td>
+<td><strong>是</strong>（Warp 级 <code>vote_sync.any</code> 门控）</td>
+</tr>
+<tr>
+<td><strong>Epilogue</strong></td>
+<td>TMEM(<code>O</code>) → 寄存器 → SMEM(<code>O_smem</code>) → GMEM</td>
+<td><code>tcgen05.ld</code> + 除以 <code>row_sum</code> + fp16 转换 + TMA Store</td>
+<td>类似 GEMM（多了逐行归一化）</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>论文原版 vs. 当前 TIRx 实现的两处关键工程差异</strong></p>
+<ol>
+<li><strong>WG0/WG1 指数交错屏障（<code>bar_s0_s1_sequence</code>）</strong>：论文中显式插入屏障错开 WG0 与 WG1 的指数高密段，避免双 Warpgroup 同时冲击 MUFU；当前 <code>flash_attention4_tileop.py</code> 保留了代码框架但默认 <code>USE_S0_S1_BARRIER=False</code>。</li>
+<li><strong>统计量通信介质</strong>：论文借用空闲 TMEM 传递缩放统计量；当前 TIRx 实现改用 <strong>SMEM 邮箱 <code>sScale</code></strong> 配合硬件命名 Barrier（<code>T.ptx.bar.arrive</code> / <code>T.ptx.bar.sync</code>）与 <code>softmax_corr.empty</code> 实现双向握手。因果特化版本把最终 Epilogue 搬进 WG0/WG1 内部，因此省去了最后一次 <code>row_sum</code> 邮箱传递。</li>
+</ol>
+</div>
+<hr>
+<h2 id="4-tmem-物理列布局与-sp-零额外空间复用">4. TMEM 物理列布局与 <code>S</code>/<code>P</code> 零额外空间复用</h2>
+<p>每个 CTA 申请了完整的 <strong>128 行 × 512 物理列</strong> TMEM（每个单元格 32 bit，每行共 $512 \times 32 = 16{,}384$ bits）。光是为两个 Q 阶段存放 fp32 的 <code>S0, S1</code> 与 <code>O0, O1</code>，就已经恰好把 512 列吃干抹净：</p>
+<p>\[2 \text{ stages} \times (128 \text{ cols for } S + 128 \text{ cols for } O) = 512 \text{ physical columns}\]</p>
+<p><strong>那么 <code>P0</code> 和 <code>P1</code> 放哪里？答案是：利用 <code>tmem.view(&quot;float16&quot;)</code> 在时间维度上原位覆写 <code>S0</code> 与 <code>S1</code> 的后半区！</strong></p>
+<h3 id="41-比特级列映射公式推导">4.1 比特级列映射公式推导</h3>
+<p><code>tmem_as_f16 = tmem.view(&quot;float16&quot;)</code> 不申请任何新内存，只是把每行的 512 个 32-bit 物理列重新索引为 1024 个 16-bit 逻辑槽位：</p>
+<p>\[\text{fp16 逻辑列 } c \;\longmapsto\; \text{物理列 } p = \left\lfloor \frac{c}{2} \right\rfloor \quad (\text{槽位 } 2p \text{ 占低 16 位，} 2p+1 \text{ 占高 16 位})\]</p>
+<p>源码对视图执行重排：</p>
+<ul>
+<li><code>S_region = tmem.rearrange(&quot;m (s n) -&gt; s m n&quot;, n=128)</code> → 切为 4 个 128 物理列区段（<code>s=0,1</code> 给 <code>S0,S1</code>；<code>s=2,3</code> 别名给 <code>O0,O1</code>）。</li>
+<li><code>P_region = tmem_as_f16.rearrange(&quot;m (s two n) -&gt; s two m n&quot;, two=2, n=128)</code> → 每 256 个 fp16 槽位（即 128 物理列）一分为二，<code>two=1</code> 恰好选中高半区（逻辑起始偏移 <code>+128</code>）：
+<ul>
+<li><strong>Stage 0（<code>P0</code>）</strong>：<code>P_region[0, 1, :, n]</code> → <code>tmem_as_f16[:, 128 + n]</code> → 物理列 $64 + \lfloor n/2 \rfloor \in [64, 128)$，精准覆盖 <code>S0</code> 后半区！</li>
+<li><strong>Stage 1（<code>P1</code>）</strong>：<code>P_region[1, 1, :, n]</code> → <code>tmem_as_f16[:, 384 + n]</code> → 物理列 $192 + \lfloor n/2 \rfloor \in [192, 256)$，精准覆盖 <code>S1</code> 后半区！</li>
+</ul>
+</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/images/tmem_layout_v3.png" alt="S、P 和 O 槽位共享同一份 TMEM 分配" loading="lazy" /><figcaption>S、P 和 O 槽位共享同一份 TMEM 分配</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>区域</th>
+<th>数据类型与宽度</th>
+<th>逻辑视图表达式</th>
+<th style="text-align:right">占用物理列（32-bit 单元）</th>
+<th>冲突与保护关系</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>S0</code></td>
+<td>128 × fp32</td>
+<td><code>S_region[0, :, :]</code></td>
+<td style="text-align:right"><code>[0, 128)</code></td>
+<td>与 <code>P0</code> 共享 <code>[64, 128)</code></td>
+</tr>
+<tr>
+<td><code>P0</code></td>
+<td>128 × fp16</td>
+<td><code>P_region[0, 1, :, :]</code></td>
+<td style="text-align:right"><code>[64, 128)</code></td>
+<td>须等 <code>S0</code> 全部 <code>tcgen05.ld</code> 完毕后才可覆写</td>
+</tr>
+<tr>
+<td><code>S1</code></td>
+<td>128 × fp32</td>
+<td><code>S_region[1, :, :]</code></td>
+<td style="text-align:right"><code>[128, 256)</code></td>
+<td>与 <code>P1</code> 共享 <code>[192, 256)</code></td>
+</tr>
+<tr>
+<td><code>P1</code></td>
+<td>128 × fp16</td>
+<td><code>P_region[1, 1, :, :]</code></td>
+<td style="text-align:right"><code>[192, 256)</code></td>
+<td>须等 <code>S1</code> 全部 <code>tcgen05.ld</code> 完毕后才可覆写</td>
+</tr>
+<tr>
+<td><code>O0</code></td>
+<td>128 × fp32</td>
+<td><code>O_region[2, :, :]</code></td>
+<td style="text-align:right"><code>[256, 384)</code></td>
+<td>独立独占，跨所有 K/V 块持续驻留</td>
+</tr>
+<tr>
+<td><code>O1</code></td>
+<td>128 × fp32</td>
+<td><code>O_region[3, :, :]</code></td>
+<td style="text-align:right"><code>[384, 512)</code></td>
+<td>独立独占，跨所有 K/V 块持续驻留</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="42-防止别名区踩踏的三道硬件时序锁">4.2 防止别名区踩踏的三道硬件时序锁</h3>
+<p>由于 <code>S</code> 与 <code>P</code> 共享物理比特，仅靠源码书写顺序完全无法防止异步硬件乱序踩踏，必须由三条硬性链条首尾咬合：</p>
+<ol>
+<li><strong>写 <code>S</code> → 读 <code>S</code>（RAW）</strong>：QKᵀ MMA 通过 <code>tcgen05.commit</code> 绑定 <code>s_ready</code>；Softmax 等待 <code>s_ready</code> 后执行四次 <code>tcgen05.ld</code> + <code>tcgen05.wait__ld</code>，确保 128 列分数已全部落入线程寄存器，之后 <code>S</code> 的物理比特才彻底失效。</li>
+<li><strong>写 <code>P</code> → 读 <code>P</code>（RAW）</strong>：Softmax 执行 <code>tcgen05.st</code> 写 <code>P</code> 后，必须先调 <code>tcgen05.wait__st</code> 确保异步存储真正落地 TMEM，再向 <code>p_o_rescale</code> / <code>p_ready_2</code> 报告到达；PV MMA 等待对应 Barrier 后再读 <code>P</code>。</li>
+<li><strong>读 <code>P</code> → 下一轮写 <code>S</code>（WAR）</strong>：下一轮 QKᵀ MMA 与本轮 PV MMA 均由 <strong>WG3 warp 0 的同一个当选线程</strong> 按固定 <code>tcgen05</code> 序列发射，硬件 <code>tcgen05</code> 管线结合编译器降级保留的依赖确保：本轮 PV MMA 读完 <code>P</code> 之前，下一轮 QKᵀ MMA 绝不覆写同一 Q 阶段的 <code>S</code>。</li>
+</ol>
+<hr>
+<h2 id="5-双-mma-流水线交错barrier-状态机与-smem-邮箱握手">5. 双 MMA 流水线交错、Barrier 状态机与 SMEM 邮箱握手</h2>
+<p>理解 FA4 并行性能的核心，是将<strong>正确性依赖图（Barrier Handoff）</strong>与<strong>时序重叠图（Pipeline Timeline）</strong>分开审视。</p>
+<h3 id="51-两次-mma-的闸门条件与-ksplit-提前点火">5.1 两次 MMA 的闸门条件与 <code>K_SPLIT</code> 提前点火</h3>
+<figure class="book-figure"><img src="../../assets/images/flash_attention_main_handoff.png" alt="QKᵀ MMA 等待 Q 和 K；两段 PV MMA 分别等待对应的 P 和 V 范围以及 O 就绪" loading="lazy" /><figcaption>QKᵀ MMA 等待 Q 和 K；两段 PV MMA 分别等待对应的 P 和 V 范围以及 O 就绪</figcaption></figure>
+<p>为什么要把 <code>P(128×128) @ V(128×128)</code> 拆成两段？
+Softmax 以 4 个 32 列分片把 <code>P</code> 写回 TMEM。如果不拆分，Tensor Core 必须干等到全部 4 个分片都 <code>tcgen05.wait__st</code> 完成才能启动 PV MMA。拆分后：</p>
+<ul>
+<li><strong>非因果路径（<code>K_SPLIT = 96</code>，即 <code>96 + 32</code>）</strong>：Softmax 写完前 <strong>3 个分片（96 列）</strong> 立刻 <code>wait__st</code> 并 <code>p_o_rescale.arrive(wg_id)</code>；此时只要 WG2 也完成了 <code>O</code> 准备（贡献另 128 次到达，总计 <strong>256 次到达</strong>）且 <code>kv_load.full</code> 确认 V 已在 SMEM，PV MMA 立即点火执行前 6 个 <code>MMA_K=16</code> 步！与此同时，Softmax 并发写完最后 1 个 32 列分片并通过 <code>p_ready_2</code>（<strong>128 次到达</strong>）放行第二段 <code>accum=True</code> 的 MMA（无需再等 <code>kv_load.full</code>）。</li>
+<li><strong>因果路径（<code>K_SPLIT = 64</code>，即 <code>64 + 64</code>）</strong>：因果块因含掩码判断与不同的指令节奏，将切分点前移至前 <strong>2 个分片（64 列）</strong>，进一步提前 PV MMA 的点火时机。</li>
+</ul>
+<h3 id="52-softmax-与-wg2-的双向邮箱握手含双阶段交错">5.2 Softmax 与 WG2 的双向邮箱握手（含双阶段交错）</h3>
+<figure class="book-figure"><img src="../../assets/images/flash_attention_softmax_correction.png" alt="Softmax 与 WG2 通过命名就绪 Barrier 与空槽归还 Barrier 复用同一个 SMEM 邮箱" loading="lazy" /><figcaption>Softmax 与 WG2 通过命名就绪 Barrier 与空槽归还 Barrier 复用同一个 SMEM 邮箱</figcaption></figure>
+<p>Softmax 与 WG2 共享 SMEM 缓冲区 <code>sScale</code> 传递逐行 <code>acc_scale</code>（以及非因果末尾的 <code>row_sum</code>），其双向协议为：</p>
+<ul>
+<li><strong>数据就绪边（Softmax → WG2）</strong>：使用无显式相位参数的<strong>硬件命名 Barrier</strong>（<code>T.ptx.bar.arrive</code> / <code>T.ptx.bar.sync</code>）。
+<ul>
+<li>当 <code>GQA_RATIO != 1</code> 时，每个 Q 阶段使用 <strong>1 个 256 线程命名 Barrier</strong>（整个 Softmax WG + 整个 WG2）；</li>
+<li>当 <code>GQA_RATIO == 1</code> 时，细化为 <strong>4 个 64 线程命名 Barrier</strong>，让 Softmax WG 与 WG2 对应的 32 线程 Warp 两两配对同步，降低全组同步拖尾！</li>
+</ul>
+</li>
+<li><strong>空槽归还边（WG2 → Softmax）</strong>：使用带相位奇偶翻转的 <code>MBarrier</code>——<code>softmax_corr.empty</code>（期望 128 次到达）。</li>
+<li><strong>关键微架构细节——跨阶段交替放行</strong>：在稳态校正循环中，WG2 处理完阶段 <code>i_q</code> 后，调用的是 <code>softmax_corr.empty.arrive(1 - i_q)</code> 而非 <code>i_q</code>！这种交叉释放强制 WG0 与 WG1 按严格的 <code>stage 0 ↔ stage 1</code> 节奏交替前进，防止两个 Softmax Warpgroup 失步堆积；唯独在非因果收尾读完最终 <code>row_sum</code> 后，WG2 才归还同阶段 <code>i_q</code> 的槽位。首块虽然没有旧 <code>O</code>，双方依然走一遍空握手以维持相位严格对齐。</li>
+</ul>
+<h3 id="53-多深度异步流水线与时间线重叠">5.3 多深度异步流水线与时间线重叠</h3>
+<p>FA4 内部并非单一流水线深度，而是三条解耦的循环队列：</p>
+<ul>
+<li><strong>Q 流水线（深度 2）</strong>：双阶段 <code>Q0/Q1</code> 绑定 <code>WG0/WG1</code>，令两个 Q Tile 始终错峰推进；</li>
+<li><strong>KV 流水线（深度 3）</strong>：K 与 V 按<strong>逆序</strong>（<code>n-1, n-2, ..., 0</code>）流经 3 个 SMEM 槽位，同一份 K/V 块供 <code>Q0</code> 和 <code>Q1</code> 复用两次，显著放大算术强度；</li>
+<li><strong>TMEM 流水线（深度 2）</strong>：两套 <code>S/P/O</code> 槽位独立翻转局部 <code>phase_tmem</code>。</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/images/flash_attention_pipeline_v2.png" alt="FA4 流水线中 TMA 加载、QKᵀ 与 PV MMA、Softmax、校正与 TMA 存储的重叠执行" loading="lazy" /><figcaption>FA4 流水线中 TMA 加载、QKᵀ 与 PV MMA、Softmax、校正与 TMA 存储的重叠执行</figcaption></figure>
+<p>将图中的稳态循环抽丝剥茧，可以看到 WG3 warp 0 对 Tensor Core 的<strong>交错排程（Interleaved Dual-MMA Schedule）</strong>如何把 Softmax 与校正延迟彻底藏在两类 MMA 的缝隙里：</p>
+<pre><code class="hljs language-text">时间推进 ──────────────────────────────────────────────────────────────────────────────►
+WG3-Load  : [Q0] [K n-1] [Q1] [V n-1] [K n-2]      [V n-2]      [K n-3] ...
+WG3-MMA   :      [QK: Q0·K n-1] [QK: Q1·K n-1] [PV: P0·V n-1] [QK: Q0·K n-2] [PV: P1·V n-1] [QK: Q1·K n-2] ...
+WG0 (Q0)  :                     [Softmax S0→P0]               [等待 S0&#x27;]     [Softmax S0&#x27;→P0&#x27;] ...
+WG1 (Q1)  :                                    [Softmax S1→P1]                              [Softmax S1&#x27;→P1&#x27;] ...
+WG2 (Corr): [pre-release O0/O1]                               [Corr O0]      [Corr O1]      ...
+</code></pre>
+<p>观察上述排程的精妙之处：</p>
+<ol>
+<li><strong>为何首轮要 <code>pre-release O0/O1</code>？</strong> 第一块进入时 TMEM 里还没有历史 <code>O</code>，WG2 在主循环启动前直接提前向两个 <code>p_o_rescale</code> 槽位各贡献 128 次到达，使首次 <code>P0·V[n-1]</code> 与 <code>P1·V[n-1]</code> 只要等到 <code>P</code> 写回即可立即以 <code>accum=False</code> 初始化 <code>O0/O1</code>。</li>
+<li><strong>为何交错发射 <code>PV(P0)</code> → <code>QK(Q0, K_next)</code> → <code>PV(P1)</code> → <code>QK(Q1, K_next)</code>？</strong> 当 Tensor Core 正在做 <code>QK: Q1·K[n-1]</code> 时，WG0 正忙着把刚产出的 <code>S0</code> 算成 <code>P0</code>；当 <code>P0</code> 写回前 <code>K_SPLIT</code> 列时，Tensor Core 恰好腾出手来做 <code>PV: P0·V[n-1]</code>，与此同时 WG1 正在算 <code>S1 → P1</code>！由于两个 Q 阶段交替掩护，Tensor Core 几乎在每一拍都有就绪的 QKᵀ 或 PV 任务可发射，几乎消除流水线气泡。</li>
+</ol>
+<h3 id="54-全内核-12-类-barrier-速查矩阵">5.4 全内核 12 类 Barrier 速查矩阵</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Barrier</th>
+<th>类型</th>
+<th style="text-align:right">槽位数</th>
+<th>期望通知者与计数</th>
+<th>放行的下游操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>q_load.full</code></td>
+<td><code>TMABar</code></td>
+<td style="text-align:right">2</td>
+<td>1 线程 + Q 字节数归零</td>
+<td>QKᵀ MMA 读取该 Q 阶段 SMEM</td>
+</tr>
+<tr>
+<td><code>q_load.empty</code></td>
+<td><code>TCGen05Bar</code></td>
+<td style="text-align:right">2</td>
+<td>1 MMA 线程（<code>tcgen05.commit</code>）</td>
+<td>TMA 覆写该 Q 阶段 SMEM</td>
+</tr>
+<tr>
+<td><code>kv_load.full</code></td>
+<td><code>TMABar</code></td>
+<td style="text-align:right">3</td>
+<td>1 线程 + K/V 字节数归零</td>
+<td>QKᵀ 或 PV MMA 读取当前 K/V SMEM</td>
+</tr>
+<tr>
+<td><code>kv_load.empty</code></td>
+<td><code>TCGen05Bar</code></td>
+<td style="text-align:right">3</td>
+<td>1 MMA 线程（读该槽的两次 MMA 完结）</td>
+<td>TMA 复用该 K/V SMEM 槽</td>
+</tr>
+<tr>
+<td><code>s_ready</code></td>
+<td><code>TCGen05Bar</code></td>
+<td style="text-align:right">2</td>
+<td>1 MMA 线程（QKᵀ MMA 完结）</td>
+<td>Softmax 读取 TMEM 中的 <code>S</code></td>
+</tr>
+<tr>
+<td><code>p_o_rescale</code></td>
+<td><code>MBarrier</code></td>
+<td style="text-align:right">2</td>
+<td>128 Softmax + 128 WG2 = <strong>256</strong></td>
+<td>第 1 段 PV MMA 读 <code>P[:, :K_SPLIT]</code> 并写/累加 <code>O</code></td>
+</tr>
+<tr>
+<td><code>p_ready_2</code></td>
+<td><code>MBarrier</code></td>
+<td style="text-align:right">2</td>
+<td>128 Softmax = <strong>128</strong></td>
+<td>第 2 段 PV MMA 读 <code>P[:, K_SPLIT:]</code> 并累加 <code>O</code></td>
+</tr>
+<tr>
+<td><code>o_ready</code></td>
+<td><code>TCGen05Bar</code></td>
+<td style="text-align:right">2</td>
+<td>1 MMA 线程（最终 PV MMA 完结）</td>
+<td>Epilogue 读回最终 <code>O</code> 累加器</td>
+</tr>
+<tr>
+<td>统计量命名 Barrier</td>
+<td>硬件命名 Barrier</td>
+<td style="text-align:right">2（或 2×4）</td>
+<td>Softmax <code>bar.arrive</code> + WG2 <code>bar.sync</code></td>
+<td>WG2 读邮箱 <code>acc_scale</code> / 最终 <code>row_sum</code></td>
+</tr>
+<tr>
+<td><code>softmax_corr.empty</code></td>
+<td><code>MBarrier</code></td>
+<td style="text-align:right">2</td>
+<td>128 WG2 = <strong>128</strong></td>
+<td>Softmax 推进并复用邮箱槽位</td>
+</tr>
+<tr>
+<td><code>corr_epi.full</code></td>
+<td><code>MBarrier</code></td>
+<td style="text-align:right">2</td>
+<td>128 WG2 = <strong>128</strong></td>
+<td>TMA Store Warp 读取 <code>O_smem</code></td>
+</tr>
+<tr>
+<td><code>corr_epi.empty</code></td>
+<td><code>MBarrier</code></td>
+<td style="text-align:right">2</td>
+<td>32 TMA Store = <strong>32</strong></td>
+<td>Epilogue 复用 <code>O_smem</code> 槽位</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="6-因果掩码跳过maskr2p-与-lptl2-swizzle-调度">6. 因果掩码跳过、<code>mask_r2p</code> 与 LPT/L2-Swizzle 调度</h2>
+<p>在自回归解码或预填充（prefill）中，因果注意力禁止查询 $i$ 看到未来位置的键。为同时兼容等长自注意力与 $L_Q \ne L_{KV}$（如 KV-cache 追加多 Token）场景，FA4 采用<strong>右下角对齐（bottom-right-aligned）</strong>边界公式：</p>
+<p>\[j_{\max}(i) = \min\!\big(i + L_{KV} - L_Q,\; L_{KV} - 1\big)\]</p>
+<h3 id="61-块级三分类与-maskr2p-寄存器位掩码优化">6.1 块级三分类与 <code>mask_r2p</code> 寄存器位掩码优化</h3>
+<p>设当前查询块覆盖查询行区间 $[i_{\min}, i_{\max}]$，第 $b$ 个 K/V 块覆盖键列区间 $[b B_N,\; (b+1)B_N - 1]$：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>块类型</th>
+<th>数学判据</th>
+<th>硬件执行行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>完全有效块（Interior）</strong></td>
+<td>$(b+1)B_N - 1 \le j_{\max}(i_{\min})$</td>
+<td>零掩码开销，全列保留，启用 MUFU + FMA 双路指数分流</td>
+</tr>
+<tr>
+<td><strong>跨越边界块（Boundary）</strong></td>
+<td>$b B_N \le j_{\max}(i_{\max})$ 且非完全有效</td>
+<td>运行 QKᵀ MMA，Softmax 通过 <code>mask_r2p</code> 置 <code>-inf</code>，指数回退纯硬件 <code>exp2</code></td>
+</tr>
+<tr>
+<td><strong>完全无效块（Skipped）</strong></td>
+<td>$b B_N > j_{\max}(i_{\max})$</td>
+<td>被 <code>n_block_max_of(...)</code> 直接截断，<strong>零 TMA 访存、零 MMA、零 Softmax</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为何用 <code>mask_r2p</code> 代替逐元素 <code>if col &gt; limit</code> 比较？</strong>
+如果对每行 128 列逐元素做整数比较 <code>col &gt; limit</code>，会消耗 128 条整数比较与选择指令。<code>mask_r2p(...)</code> 直接利用每行的相对有效宽度，用极少数位移运算构造出 4 个 32-bit 位掩码（每个掩码覆盖 32 列），再直接映射到 GPU 原生 <strong>Register-to-Predicate（R2P）</strong> 硬件指令，一次性批量生成谓词寄存器来将越界列置为 <code>-inf</code>，大幅压缩边界块的指令发射数。</p>
+<h3 id="62-因果与非因果双调度器设计对比">6.2 因果与非因果双调度器设计对比</h3>
+<p>因果块截断导致不同 <code>m_block</code> 的工作量呈<strong>三角分布</strong>：第 0 个 <code>m_block</code> 可能只算 1 个 K/V 块，而最后一个 <code>m_block</code> 要算完全部 K/V 块！如果按正序调度，最后几个长尾 CTA 会在其余 SM 全部空闲后独自运行，造成严重的尾延迟（wave quantization / tail effect）。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>非因果模式 (<code>FlashAttentionLinearScheduler</code>)</th>
+<th>因果模式 (<code>FlashAttentionLPTScheduler</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>任务负载特征</strong></td>
+<td>所有 <code>(batch, kv_head, m_block)</code> 任务工作量完全相同</td>
+<td>沿 <code>m_block</code> 线性递增，首尾差异悬殊</td>
+</tr>
+<tr>
+<td><strong>CTA 发射模式</strong></td>
+<td>固定常驻 CTA（B200 调优 <code>max_ctas = 148</code>），循环领取任务</td>
+<td>一任务一 CTA（执行完当前任务后 <code>next_tile()</code> 即退出）</td>
+</tr>
+<tr>
+<td><strong>遍历顺序</strong></td>
+<td>线性递增步进 <code>+= num_ctas</code></td>
+<td><strong>LPT（最长处理时间优先）</strong>：逆序调度 <code>m_block</code>，最重的块最先上线，短任务自动填补尾部空隙</td>
+</tr>
+<tr>
+<td><strong>L2 局部性优化</strong></td>
+<td>常规顺序</td>
+<td>按 <code>L2_SWIZZLE</code>（基于 <code>L2_SIZE = 50 MiB</code> 可用预算推导）对展平的 <code>batch × kv_head</code> 分组，先扫完组内所有任务再切换 <code>m_block</code>，锁住 K/V 热工作集在 L2</td>
+</tr>
+<tr>
+<td><strong>内核微调差异</strong></td>
+<td><code>K_SPLIT = 96+32</code>；Epilogue 在 WG2 执行</td>
+<td><code>K_SPLIT = 64+64</code>；Epilogue 移入 WG0/WG1，省去末次 <code>row_sum</code> 邮箱传递</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="7-gqa-头组打包与-4d-tma-swizzle-零开销映射">7. GQA 头组打包与 4D TMA Swizzle 零开销映射</h2>
+<p>在现代 LLM（如 Llama-3、Qwen 等）中，分组查询注意力（GQA）让 <code>GQA_RATIO = num_qo_heads // num_kv_heads</code> 个查询头共享同一份 K/V 头。如果为每个查询头分别启动独立 CTA，同一份 K/V 会被重复加载 <code>GQA_RATIO</code> 次，白白浪费 HBM 带宽；若在 SMEM 中手动搬运重排，又会增加额外开销。</p>
+<p>FA4 给出了极其优雅的 <strong>TMA 4D 坐标折叠方案</strong>：令 <code>SEQ_Q_PER_TILE = BLK_M // GQA_RATIO</code>（例如 <code>BLK_M=128, GQA_RATIO=4</code> 时，<code>SEQ_Q_PER_TILE = 32</code>），把单个 <code>128 × 128</code> 查询 Tile 的 128 行重新解释为 <code>(SEQ_Q_PER_TILE, GQA_RATIO)</code> 的二维笛卡尔积：</p>
+<p>\[\text{seq\_offset} = \left\lfloor \frac{\text{row}}{\texttt{GQA\_RATIO}} \right\rfloor, \qquad \text{q\_head\_offset} = \text{row} \bmod \texttt{GQA\_RATIO}\]</p>
+<p>\[\text{q\_head} = \texttt{kv\_head\_idx} \times \texttt{GQA\_RATIO} + \text{q\_head\_offset}\]</p>
+<pre><code class="hljs language-text">GMEM 自然布局 Q[batch, seq, qo_head, dim]                SMEM 物理布局 Q_smem[stage, 128, 128]
+┌─────────────────────────────────────────┐              ┌───────────────────────────────────────┐
+│ seq=s+0: [h0] [h1] [h2] [h3]            │              │ row 0: (seq=s+0, h0)                  │
+│ seq=s+1: [h0] [h1] [h2] [h3]            │  TMA 4D      │ row 1: (seq=s+0, h1)                  │
+│ ...                                     │ ───────────► │ row 2: (seq=s+0, h2)                  │
+│ seq=s+31:[h0] [h1] [h2] [h3]            │  box=(1,32,4,64)│ row 3: (seq=s+0, h3)               │
+└─────────────────────────────────────────┘  ×2 (d_half) │ row 4: (seq=s+1, h0) ... row 127      │
+                                                         └───────────────────────────────────────┘
+                                                                       │
+                                              QKᵀ MMA 直接当作平坦 (128, 128) 读取，零重排！
+</code></pre>
+<h3 id="71-为何-tma-4d-加载要把-headdim128-拆成两个-64-元素-box">7.1 为何 TMA 4D 加载要把 <code>HEAD_DIM=128</code> 拆成两个 64 元素 Box？</h3>
+<p>观察 TIRx 加载代码中的 <code>for d_half in T.unroll(2)</code> 与 <code>box=(1, SEQ_Q_PER_TILE, GQA_RATIO, 64)</code>：</p>
+<ul>
+<li><code>HEAD_DIM = 128</code> 在 FP16 下行宽为 $128 \times 2\text{ B} = 256\text{ B}$；</li>
+<li>Blackwell TMA 最高支持 <strong>128B Swizzle（<code>swizzle=3</code>）</strong>，其原子宽度恰好为 $128\text{ B} / 2\text{ B} = 64$ 个 FP16 元素！</li>
+<li>因此把列维拆成两个 64 元素的 4D Box，刚好严丝合缝匹配 128B TMA Swizzle 原子，既消除 SMEM Bank Conflict，又让 TMA 硬件在 DMA 搬运途中直接完成 4D 坐标到平坦 <code>128 × 128</code> 行布局的零开销打包；输出 <code>O</code> 写回 GMEM 时只需套用镜像对称的 4D TMA Store 视图即可还原！</li>
+<li><strong>下游全透明</strong>：<code>QKᵀ MMA</code>、Softmax、<code>PV MMA</code> 以及 WG2 校正的代码完全无需感知 GQA——所有 <code>GQA_RATIO</code> 个查询头天然共享同一份 <code>K_tile</code> 与 <code>V_tile</code>，K/V 的 GMEM 流量严格缩减为原来的 $1 / \texttt{GQA\_RATIO}$。只有调度器步长与因果掩码的行坐标换算需要读取 <code>SEQ_Q_PER_TILE</code> 与 <code>GQA_RATIO</code>。</li>
+</ul>
+<hr>
+<h2 id="8-工程落地约束与数值误差诊断指南">8. 工程落地约束与数值误差诊断指南</h2>
+<p>在编译与验证 <code>flash_attention4_tileop.py</code>（依赖含 uniform-root 矩阵描述符支持的 <code>tvm-tirx</code> 分支）时，需严格核对以下特化形状契约：</p>
+<ul>
+<li><code>NUM_QO_HEADS % NUM_KV_HEADS == 0</code> 且 <code>GQA_RATIO ∈ {1, 2, 4, 8}</code>（保证 <code>128 % GQA_RATIO == 0</code>）；</li>
+<li><code>HEAD_DIM == 128</code>（与 512 列 TMEM 分区、PV MMA 与 Epilogue 硬绑定）；</li>
+<li><code>SEQ_LEN_KV % 128 == 0</code>（因果与非因果均要求 <code>BLK_N=128</code> 整除）。</li>
+</ul>
+<p>与 PyTorch FP32 <code>scaled_dot_product_attention</code> 对比时，容差设为 <code>rtol=1e-2, atol=1e-2</code> 源于四类正常有限精度差异：FP16 输入/权重舍入、MUFU <code>exp2</code> 与 FMA 三次多项式近似误差、分块逆序累加导致的浮点非结合律，以及最终 <code>O</code> 截断为 FP16。若误差远超 $10^{-2}$，按以下排查清单快速定位：</p>
+<ol>
+<li><strong>整块输出全为 0 或 NaN</strong>：检查 <code>s_ready</code> 是否遗漏等待、因果全掩码行是否漏掉 <code>row_max_safe</code> 保护，或 <code>apply_mask</code> 块是否误入多项式近似分支；</li>
+<li><strong>局部若干行结果缩放失真</strong>：检查 <code>p_o_rescale</code> 是否正确等待 WG2、<code>acc_scale</code> 邮箱命名 Barrier 是否相位错位，或 WG2 跳数据通路时是否误跳了 <code>arrive</code>；</li>
+<li><strong>后半列贡献丢失</strong>：检查 <code>p_ready_2</code> 等待与第二段 PV MMA 的 <code>accum=True</code> 标志。</li>
+</ol>
+<hr>
+<h2 id="9-深度推导与全练习精解exercises-18">9. 深度推导与全练习精解（Exercises 1–8）</h2>
+<p>以下三个折叠模块覆盖教材全部 8 道练习的完整解析与数值验算，建议先独立推导再展开对照。</p>
+<details class="problem-details"><summary>深度验算 1：条件重缩放数值追踪与 LSE 不变性（覆盖 Exercise 1）</summary><div class="details-body"><p><strong>题目条件</strong>：单行状态 <code>scale_log2 = 1</code>，<code>rescale_threshold = 8</code>，<code>row_max = 2</code>，<code>row_sum = 3</code>，<code>O = [4, 6]</code>；下一块 <code>V = [[1, 0], [0, 1]]</code>（单位阵，故 $P \cdot V = P$）。</p>
+<p><strong>情形 A：<code>S = [5, 4]</code></strong></p>
+<ol>
+<li>块最大值 $m_{\mathrm{block}} = \max(5, 4) = 5$，候选基准 $r_c = \max(2, 5) = 5$。</li>
+<li>差值 $\delta = (r_{\mathrm{old}} - r_c)\cdot \alpha = (2 - 5) \times 1 = -3$。</li>
+<li>阈值判定：$\delta = -3 \ge -8$ → <strong>保留旧基准！</strong>
+<ul>
+<li><code>new_ref = 2</code>，<code>acc_scale = 1</code>。</li>
+</ul>
+</li>
+<li>计算权重（相对旧基准 <code>2</code>）：
+\[P = \big[2^{(5-2)\times 1},\; 2^{(4-2)\times 1}\big] = [2^3, 2^2] = [8, 4]\]</li>
+<li>更新状态：
+<ul>
+<li><code>row_sum</code> $= 3 \times 1 + (8 + 4) = 15$；</li>
+<li><code>O</code> $= [4, 6] \times 1 + [8, 4] \cdot I = [12, 10]$。</li>
+</ul>
+</li>
+</ol>
+<p><strong>情形 B：<code>S = [11, 10]</code></strong></p>
+<ol>
+<li>块最大值 $m_{\mathrm{block}} = 11$，候选基准 $r_c = \max(2, 11) = 11$。</li>
+<li>差值 $\delta = (2 - 11) \times 1 = -9$。</li>
+<li>阈值判定：$\delta = -9 < -8$ → <strong>超出阈值，切换新基准并触发重缩放！</strong>
+<ul>
+<li><code>new_ref = 11</code>，<code>acc_scale</code> $= 2^{-9} = \frac{1}{512}$。</li>
+</ul>
+</li>
+<li>计算权重（相对新基准 <code>11</code>）：
+\[P = \big[2^{(11-11)\times 1},\; 2^{(10-11)\times 1}\big] = [1,\; 0.5]\]</li>
+<li>更新状态：
+<ul>
+<li><code>row_sum</code> $= 3 \times 2^{-9} + (1 + 0.5) = \frac{3}{512} + 1.5 \approx 1.505859$；</li>
+<li><code>O</code> $= [4, 6] \times \frac{1}{512} + [1, 0.5] = \left[1 + \frac{4}{512},\; 0.5 + \frac{6}{512}\right] = [1.0078125,\; 0.51171875]$。</li>
+</ul>
+</li>
+</ol>
+<p><strong>核心洞察</strong>：情形 A 中若保留旧基准，最大权重仅 $2^3 = 8 \le 256$，远未威胁 FP16 动态范围，直接累加省去了对 <code>O</code> 的 TMEM 回读与重写；情形 B 若强行保留旧基准，权重会飙升至 $2^9 = 512 > 256$，触碰阈值红线，故必须先将旧状态缩小 $512\times$ 统一到新尺度。注意两种情形最终归一化输出 $O / \text{row\_sum}$ 与精确 Softmax 完全一致（忽略有限精度舍入）。</p>
+</div></details>
+<details class="problem-details"><summary>深度验算 2：TMEM 物理列映射、Barrier 协议、寄存器与双路指数（覆盖 Exercises 2–6）</summary><div class="details-body"><p><strong>Exercise 2（四条数据通路与 GEMM 差异）</strong>：</p>
+<ol>
+<li><code>SMEM(Q,K) → TMEM(S)</code>：WG3 warp 0，<code>tcgen05.mma</code>（SMEM 操作数），GEMM 已有；</li>
+<li><code>TMEM(S) → TMEM(P)</code>：WG0/WG1，<code>tcgen05.ld</code> + 寄存器 Softmax + <code>tcgen05.st</code>，<strong>GEMM 无此通路</strong>；</li>
+<li><code>TMEM(P) + SMEM(V) → TMEM(O)</code>：WG3 warp 0，带 TMEM 左操作数的 <code>tcgen05.mma</code>，<strong>GEMM 无 TMEM-to-MMA 输入通路</strong>；</li>
+<li><code>TMEM(O) → GMEM(O)</code>：WG2（或因果 WG0/WG1）执行 <code>tcgen05.ld</code> + 归一化写 <code>O_smem</code>，WG3 warp 2 执行 TMA Store；GEMM 已有基础框架但无逐行除 <code>row_sum</code> 及迭代中的 <code>O</code> 重缩放回路。</li>
+</ol>
+<p><strong>Exercise 3（TMEM 物理列推导）</strong>：
+利用 $p = \lfloor c/2 \rfloor$：</p>
+<ul>
+<li><code>S0</code>: fp32 列 <code>[0, 128)</code> → 物理列 <strong><code>[0, 128)</code></strong>；</li>
+<li><code>S1</code>: fp32 列 <code>[128, 256)</code> → 物理列 <strong><code>[128, 256)</code></strong>；</li>
+<li><code>P0</code>: fp16 列 <code>128 + n</code> ($n \in [0, 128)$) → 物理列 $64 + \lfloor n/2 \rfloor =$ <strong><code>[64, 128)</code></strong>（与 <code>S0</code> 后半区重叠）；</li>
+<li><code>P1</code>: fp16 列 <code>384 + n</code> ($n \in [0, 128)$) → 物理列 $192 + \lfloor n/2 \rfloor =$ <strong><code>[192, 256)</code></strong>（与 <code>S1</code> 后半区重叠）；</li>
+<li><code>O0</code>: fp32 列 <code>[256, 384)</code> → 物理列 <strong><code>[256, 384)</code></strong>；</li>
+<li><code>O1</code>: fp32 列 <code>[384, 512)</code> → 物理列 <strong><code>[384, 512)</code></strong>。
+防踩踏机制：<code>s_ready</code> + <code>tcgen05.wait__ld</code> 保证读完 <code>S</code> 再写 <code>P</code>；<code>tcgen05.wait__st</code> + <code>p_o_rescale</code>/<code>p_ready_2</code> 保证写完 <code>P</code> 再读 <code>P</code>；WG3 warp 0 单线程顺序发射 <code>tcgen05</code> 保证消费完 <code>P</code> 后下一轮 QKᵀ 才覆写 <code>S</code>。</li>
+</ul>
+<p><strong>Exercise 4（四大 Barrier 与 <code>K_SPLIT</code> 重叠）</strong>：</p>
+<ul>
+<li><code>s_ready</code>：WG3 warp 0 当选线程 commit → WG0/WG1 等待 → 安全消费 <code>S</code>；</li>
+<li><code>p_o_rescale</code>：WG0/WG1（128）+ WG2（128）= <strong>256 到达</strong> → WG3 warp 0 等待 → 同时确认 <code>P[:, :K_SPLIT]</code> 写入完毕且 <code>O</code> 已就绪（首块预释放或后续块校正完），启动第 1 段 PV MMA；</li>
+<li><code>p_ready_2</code>：WG0/WG1（128 到达）→ WG3 warp 0 等待 → 安全消费 <code>P[:, K_SPLIT:128]</code>，启动第 2 段 PV MMA；</li>
+<li><code>o_ready</code>：WG3 warp 0 末次 PV MMA commit → Epilogue 等待 → 安全读取最终 <code>O</code>。
+将 <code>P</code> 拆为 96+32 / 64+64 允许 Tensor Core 在 Softmax 还在写入最后 1–2 个 32 列 <code>P</code> 分片时就提前消费前 <code>K_SPLIT</code> 列，隐藏 TMEM 写回与同步延迟。</li>
+</ul>
+<p><strong>Exercise 5（寄存器预算）</strong>：</p>
+<ul>
+<li>特化方案：$128 \times (200 + 200 + 64 + 48) = \mathbf{65{,}536}$ 个 32-bit 寄存器（恰好等于单 SM 硬件上限）；</li>
+<li>统一 200 方案：$512 \times 200 = \mathbf{102{,}400}$ 个寄存器，超出硬件上限 $36{,}864$ 个！</li>
+<li>Softmax 每线程需常驻 128 个 fp32 分数 + 64 个打包 fp16 权重 + 归约状态；将仅负责单线程发指令的 WG3 压缩至 48 寄存器释放了海量寄存器池给 WG0/WG1。</li>
+</ul>
+<p><strong>Exercise 6（MUFU 瓶颈与 FMA 并发）</strong>：
+<code>exp2</code> 仅把底数从 $e$ 换成了 $2$，若所有 $128 \times 128$ 元素仍全走 MUFU，受限于 SM 内 MUFU 发射宽度，Softmax 延迟仍会堵死流水线。将部分元素分流给 FP32 FMA 三次多项式后，MUFU 管线与 FMA 管线并行消化指数工作，提升整体执行单元利用率；而在线 Softmax 的参考基准选择、$\delta$ 阈值判定、$a_{\mathrm{scale}} = 2^\delta$、$\ell_i$ 与 $o_i$ 递推公式全部保持原封不动。</p>
+</div></details>
+<details class="problem-details"><summary>深度验算 3：因果掩码边界分类与 GQA 打包坐标映射（覆盖 Exercises 7–8）</summary><div class="details-body"><p><strong>Exercise 7（右下角对齐因果掩码，<code>SEQ_LEN_Q=6, SEQ_LEN_KV=8, BLK_N=4</code>）</strong>：
+边界公式 $j_{\max}(i) = \min(i + 8 - 6,\; 7) = \min(i + 2,\; 7)$。K/V 块划分为：块 0 覆盖键 <code>[0, 1, 2, 3]</code>，块 1 覆盖键 <code>[4, 5, 6, 7]</code>。</p>
+<ul>
+<li><strong>查询位置 $i = 0$</strong>：最大可见键 $j_{\max}(0) = 0 + 2 = \mathbf{2}$。
+<ul>
+<li>块 0 <code>[0..3]</code>：键 <code>0,1,2</code> 有效、键 <code>3</code> 被掩码 → <strong>部分有效（Partially valid）</strong>；</li>
+<li>块 1 <code>[4..7]</code>：起始键 <code>4 &gt; 2</code> → <strong>跳过（Skipped）</strong>。</li>
+</ul>
+</li>
+<li><strong>查询位置 $i = 5$</strong>：最大可见键 $j_{\max}(5) = 5 + 2 = \mathbf{7}$。
+<ul>
+<li>块 0 <code>[0..3]</code>：全部 $\le 7$ → <strong>完全有效（Fully valid）</strong>；</li>
+<li>块 1 <code>[4..7]</code>：全部 $\le 7$ → <strong>完全有效（Fully valid）</strong>。</li>
+</ul>
+</li>
+<li><strong>调度影响</strong>：靠后查询需要处理的 K/V 块数远多于靠前查询，因此 <code>FlashAttentionLPTScheduler</code> 逆转 <code>m_block</code> 顺序，让重负载的尾部查询块最先调度，再用轻负载块填充执行尾部的空闲 SM，消除长尾负载不均。</li>
+</ul>
+<p><strong>Exercise 8（GQA 坐标映射，<code>num_qo_heads=32, num_kv_heads=8, BLK_M=128, kv_head_idx=3</code>）</strong>：</p>
+<ol>
+<li>计算常量：
+<ul>
+<li><code>GQA_RATIO</code> $= 32 / 8 = \mathbf{4}$；</li>
+<li><code>SEQ_Q_PER_TILE</code> $= 128 / 4 = \mathbf{32}$。</li>
+</ul>
+</li>
+<li>对 <code>kv_head_idx = 3</code>，该组查询头起始编号为 $3 \times 4 = 12$（覆盖查询头 <code>12, 13, 14, 15</code>）：
+<ul>
+<li><strong>row = 0</strong>：<code>seq_offset = 0 // 4 = 0</code>，<code>q_head_offset = 0 % 4 = 0</code> → <strong><code>(seq_offset=0, q_head=12)</code></strong>；</li>
+<li><strong>row = 5</strong>：<code>seq_offset = 5 // 4 = 1</code>，<code>q_head_offset = 5 % 4 = 1</code> → <strong><code>(seq_offset=1, q_head=13)</code></strong>；</li>
+<li><strong>row = 127</strong>：<code>seq_offset = 127 // 4 = 31</code>，<code>q_head_offset = 127 % 4 = 3</code> → <strong><code>(seq_offset=31, q_head=15)</code></strong>。</li>
+</ul>
+</li>
+<li><strong>为何 128 行可共享同一 K/V Tile</strong>：这 128 行包含的所有查询向量全部属于同一 KV 头组（<code>q_head ∈ {12,13,14,15}</code>，均对应 <code>kv_head_idx = 3</code>），它们与同一组键/值向量 <code>K[:, :, 3, :]</code> 和 <code>V[:, :, 3, :]</code> 做点积和加权求和，因此 TMA 仅需加载一份 <code>K/V</code> Tile 即可同时服务全部 128 行（4 个查询头 × 32 个序列位置），将 K/V 访存量直降 4 倍。</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gemm-advanced/"><span class="pager-dir">← 上一章 (Ch 14)</span><span class="pager-title">GEMM III：Warp 专业化与 2-CTA</span></a>
+        <a class="pager-card next" href="../appendix-benchmarking/"><span class="pager-dir">下一章 (App A) →</span><span class="pager-title">附录 A：基准测试与剖析</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-算法本质在线-softmax-与延迟重缩放的严格推导">1. 算法本质：在线 Softmax 与延迟重缩放的严格推导</a></li><li class="toc-h3"><a href="#11-base-2-改写与延迟重缩放不变量证明">1.1 Base-2 改写与延迟重缩放不变量证明</a></li><li class="toc-h3"><a href="#12-两级条件重缩放过滤器与-tmem-带宽节省量化">1.2 两级条件重缩放过滤器与 TMEM 带宽节省量化</a></li><li class="toc-h2"><a href="#2-mufu-exp2-瓶颈分析与-fma-三次多项式并发重叠">2. MUFU exp2 瓶颈分析与 FMA 三次多项式并发重叠</a></li><li class="toc-h3"><a href="#21-算力失衡的定量拆解">2.1 算力失衡的定量拆解</a></li><li class="toc-h3"><a href="#22-fma-三次多项式近似原理与-tirx-分流策略">2.2 FMA 三次多项式近似原理与 TIRx 分流策略</a></li><li class="toc-h2"><a href="#3-warp-角色分工寄存器重分配与完整数据流">3. Warp 角色分工、寄存器重分配与完整数据流</a></li><li class="toc-h3"><a href="#31-静态角色矩阵与-setmaxnreg-寄存器账本">3.1 静态角色矩阵与 setmaxnreg 寄存器账本</a></li><li class="toc-h3"><a href="#32-端到端-tile-原语与内存层级全景">3.2 端到端 Tile 原语与内存层级全景</a></li><li class="toc-h2"><a href="#4-tmem-物理列布局与-sp-零额外空间复用">4. TMEM 物理列布局与 S/P 零额外空间复用</a></li><li class="toc-h3"><a href="#41-比特级列映射公式推导">4.1 比特级列映射公式推导</a></li><li class="toc-h3"><a href="#42-防止别名区踩踏的三道硬件时序锁">4.2 防止别名区踩踏的三道硬件时序锁</a></li><li class="toc-h2"><a href="#5-双-mma-流水线交错barrier-状态机与-smem-邮箱握手">5. 双 MMA 流水线交错、Barrier 状态机与 SMEM 邮箱握手</a></li><li class="toc-h3"><a href="#51-两次-mma-的闸门条件与-ksplit-提前点火">5.1 两次 MMA 的闸门条件与 K_SPLIT 提前点火</a></li><li class="toc-h3"><a href="#52-softmax-与-wg2-的双向邮箱握手含双阶段交错">5.2 Softmax 与 WG2 的双向邮箱握手（含双阶段交错）</a></li><li class="toc-h3"><a href="#53-多深度异步流水线与时间线重叠">5.3 多深度异步流水线与时间线重叠</a></li><li class="toc-h3"><a href="#54-全内核-12-类-barrier-速查矩阵">5.4 全内核 12 类 Barrier 速查矩阵</a></li><li class="toc-h2"><a href="#6-因果掩码跳过maskr2p-与-lptl2-swizzle-调度">6. 因果掩码跳过、mask_r2p 与 LPT/L2-Swizzle 调度</a></li><li class="toc-h3"><a href="#61-块级三分类与-maskr2p-寄存器位掩码优化">6.1 块级三分类与 mask_r2p 寄存器位掩码优化</a></li><li class="toc-h3"><a href="#62-因果与非因果双调度器设计对比">6.2 因果与非因果双调度器设计对比</a></li><li class="toc-h2"><a href="#7-gqa-头组打包与-4d-tma-swizzle-零开销映射">7. GQA 头组打包与 4D TMA Swizzle 零开销映射</a></li><li class="toc-h3"><a href="#71-为何-tma-4d-加载要把-headdim128-拆成两个-64-元素-box">7.1 为何 TMA 4D 加载要把 HEAD_DIM=128 拆成两个 64 元素 Box？</a></li><li class="toc-h2"><a href="#8-工程落地约束与数值误差诊断指南">8. 工程落地约束与数值误差诊断指南</a></li><li class="toc-h2"><a href="#9-深度推导与全练习精解exercises-18">9. 深度推导与全练习精解（Exercises 1–8）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

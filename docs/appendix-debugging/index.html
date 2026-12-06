@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>附录 B：Warp 专业化异步 Kernel 调试与死锁排障指南 · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="mbarrier 死锁定位、竞态条件复现、Compute Sanitizer 与 PTX/SASS 审查" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/appendix-debugging/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link active" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">App B · 完整译文版</div>
+        <h1 class="chapter-title">附录 B：Warp 专业化异步 Kernel 调试与死锁排障指南</h1>
+        <p class="chapter-subtitle">mbarrier 死锁定位、竞态条件复现、Compute Sanitizer 与 PTX/SASS 审查</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/appendix-debugging/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>进阶 GEMM 章节中的 Step 7–9 将 TMA 加载、<code>tcgen05</code> MMA 以及 TMEM/SMEM 写回进行了异步重叠。同样的调试方法也适用于 Flash Attention 中 $QK^T$ MMA、Softmax、$PV$ MMA 与修正（correction）阶段之间的交接：先明确各个角色及其各自拥有的存储空间，再对照该模型核查生成的 CUDA 代码。</p>
+<p>切忌一上来就重写整个内核。首先验证运行环境并用最小的正确性测试复现故障，随后检查生成的 CUDA 代码。在排除环境与编译期问题之后，这类内核的运行时故障通常都可归结为某处交接（handoff）断裂：屏障未初始化、到达计数（arrival count）错误、集合操作（collective）被藏进了角色分支守卫（role guard）内部、屏障相位（phase）过期，或者在生产者尚未使写入结果可见之前就复用了存储槽位。</p>
+<h2 id="调试内核之前的准备">调试内核之前的准备</h2>
+<p>首先排除运行时上下文问题：</p>
+<pre><code class="hljs language-bash">python -c <span class="hljs-string">&quot;import tvm_tirx, tvm_tirx.tirx; print(tvm_tirx.__file__, tvm_tirx.__version__)&quot;</span>
+python -c <span class="hljs-string">&quot;import torch; print(torch.cuda.get_device_name(), torch.cuda.get_device_capability())&quot;</span>
+</code></pre>
+<p>这些内核面向 Blackwell（<code>sm_100a</code>）架构。如果 Python 导入了过期的 TVM 代码检出版本，或者当前 GPU 并非 Blackwell 级别架构，请在修改内核前先修复环境问题。随后，在关注性能之前，先运行该内核最小规模的正确性校验（例如 <code>run_correctness()</code>）。</p>
+<h2 id="调试工作流">调试工作流</h2>
+<ol>
+<li>使用仍能触发故障的最小形状复现问题。如果故障表现为非法内存访问（illegal memory access），请在下一次运行前重启 Python 进程。</li>
+<li>如果编译失败，请在阅读运行时同步代码之前，先检查已安装的 API、目标架构（target）、分块操作（tile operation）和缓冲区作用域（buffer scope）。</li>
+<li>保存 <code>inspect_source(&quot;cuda&quot;)</code> 的输出。在重新阅读 Python 代码之前，先在生成代码中搜索角色守卫、<code>mbarrier_init</code>、<code>tcgen05</code>、<code>cp.async.bulk.tensor</code> 以及 <code>__syncthreads()</code>。</li>
+<li>为失败的内核路径写出“角色 / 存储 / 交接 / 生命周期”表。</li>
+<li>将生成的 CUDA 代码与该表逐项核对：屏障初始化是否位于角色分支之前、TMA 生产者是否符合预期、MMA 发射者是否符合预期、写回线程组是否正确，以及是否存在被错误放进单个 warpgroup 分支内部的 CTA 级集合操作。</li>
+<li>将本次运行归类为死锁（deadlock）、崩溃（crash）、结果错误（wrong result）或结果正确但性能偏慢（correct-but-slow），然后查阅下文对应的排查章节。</li>
+<li>每次只修改一处交接逻辑：初始化计数、arrive/wait 相位、角色守卫、内存栅栏（fence）、TMA 存储排空（store drain）、TMEM 分配/释放，或分块调度器（tile-scheduler）推进。</li>
+<li>在测试性能之前，重新运行正确性验证。</li>
+</ol>
+<h2 id="梳理数据交接关系">梳理数据交接关系</h2>
+<p>对于任何异步内核，在修改代码之前先列出如下简明工作表：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>需要记录的内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>角色（Roles）</td>
+<td>发射每项异步操作的具体线程、warp、warpgroup 或 CTA。</td>
+</tr>
+<tr>
+<td>存储（Storage）</td>
+<td>每个分块在每一步的实时存放位置：GMEM、SMEM、TMEM 或寄存器。</td>
+</tr>
+<tr>
+<td>交接（Handoff）</td>
+<td>生产者、消费者、同步信号对象、到达计数、相位，以及确保数据可见性的栅栏或排空操作。</td>
+</tr>
+<tr>
+<td>生命周期（Lifetime）</td>
+<td>每个存储槽位最早可以被安全复用、读回或释放的时间点。</td>
+</tr>
+</tbody>
+</table></div>
+<p>然后对照该工作表检查生成的 CUDA 代码：</p>
+<ul>
+<li>角色守卫与“角色”表一致。</li>
+<li>屏障初始化出现在受守卫保护的角色分支之前。</li>
+<li>集合操作没有被 lane、warp 或 warpgroup 守卫意外收窄。</li>
+<li>Arrive/wait 的相位与“交接”表一致。</li>
+<li>仅在“生命周期”表判定安全的时间点，才等待 TMA 存储完成、释放 TMEM 以及复用 SMEM。</li>
+</ul>
+<p>无论是 TMA → MMA → 写回的 GEMM 流水线，还是 Flash Attention 中 $QK^T$ MMA、Softmax、$PV$ MMA 与修正阶段之间的交接，都适用同一份工作表。</p>
+<h2 id="编译失败排查">编译失败排查</h2>
+<p>在调试运行时同步问题之前，先解决编译期故障：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>可能原因</th>
+<th>首选检查项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>未知的 TIRx API 或属性错误（attribute error）</td>
+<td>已安装的 wheel 包与教程代码不匹配</td>
+<td>打印 <code>tvm_tirx.__file__</code> 和 <code>tvm_tirx.__version__</code>；对照 TIRx 语言参考附录核对 API 名称。</td>
+</tr>
+<tr>
+<td>不支持的分块操作（tile operation）</td>
+<td>所选目标架构或原语不支持该路径</td>
+<td>检查 <code>Tx.apply</code> 操作与目标架构能力；本教程中的 <code>tcgen05</code> 路径需要 Blackwell 架构。</td>
+</tr>
+<tr>
+<td>缓冲区作用域不匹配（buffer scope mismatch）</td>
+<td>缓冲区正通过错误的硬件路径被访问</td>
+<td>检查工作表的“存储”行：TMEM 必须通过 <code>tcgen05</code> 访问，TMA 操作数必须使用兼容的 GMEM/SMEM 布局。</td>
+</tr>
+<tr>
+<td>编译成功，但生成的 CUDA 缺少预期路径</td>
+<td>调度/降级（dispatch/lowering）未按预期执行</td>
+<td>在修改算法之前，先检查生成的 CUDA 代码中是否存在 <code>tcgen05</code> 和 <code>cp.async.bulk.tensor</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="检查生成的-cuda-代码">检查生成的 CUDA 代码</h2>
+<p>对于任意编译后的内核，将其 CUDA 源码保存下来，以便进行搜索和 diff 对比：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> pathlib <span class="hljs-keyword">import</span> Path
+
+cuda_source = ex.mod.imports[<span class="hljs-number">0</span>].inspect_source(<span class="hljs-string">&quot;cuda&quot;</span>)
+Path(<span class="hljs-string">&quot;artifacts&quot;</span>).mkdir(exist_ok=<span class="hljs-literal">True</span>)
+Path(<span class="hljs-string">&quot;artifacts/my_kernel.cu&quot;</span>).write_text(cuda_source, encoding=<span class="hljs-string">&quot;utf-8&quot;</span>)
+<span class="hljs-built_in">print</span>(cuda_source)
+</code></pre>
+<p>生成的代码将 TIRx 构造映射到 CUDA 的对应关系如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>TIRx</th>
+<th>生成的 CUDA</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wg_id == 0</code></td>
+<td><code>(warp_id_in_cta &gt;&gt; 2) == 0</code></td>
+</tr>
+<tr>
+<td><code>wg_id == 1</code></td>
+<td><code>(warp_id_in_cta &gt;&gt; 2) == 1</code></td>
+</tr>
+<tr>
+<td><code>warp_id == 0</code></td>
+<td><code>(warp_id_in_cta &amp; 3) == 0</code></td>
+</tr>
+<tr>
+<td><code>warp_id == 3</code></td>
+<td><code>(warp_id_in_cta &amp; 3) == 3</code></td>
+</tr>
+<tr>
+<td><code>lane_id == 0</code></td>
+<td><code>(((int)threadIdx.x) % 32) == 0</code></td>
+</tr>
+<tr>
+<td><code>.init()</code> 内部守卫</td>
+<td><code>((int)threadIdx.x) &lt; 1</code>（仅 CTA 线程 0）</td>
+</tr>
+<tr>
+<td><code>elect_sync()</code></td>
+<td><code>tvm_builtin_elect_one_sync_op()</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>在通读完整内核代码之前，先扫描以下关键字：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>生成的 CUDA</th>
+<th>检查要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>if (threadIdx.x &lt; 1)</code></td>
+<td>单 CTA 线程守卫，通常用于屏障初始化</td>
+</tr>
+<tr>
+<td><code>mbarrier_init</code></td>
+<td>确认屏障初始化存在，且位于角色分支之前</td>
+</tr>
+<tr>
+<td><code>tcgen05</code></td>
+<td>确认已生成 Tensor Core 执行路径</td>
+</tr>
+<tr>
+<td><code>cp.async.bulk.tensor</code></td>
+<td>确认拷贝操作已降级为 TMA</td>
+</tr>
+<tr>
+<td><code>__syncthreads();</code></td>
+<td>由 <code>T.cuda.cta_sync()</code> 生成的 CTA 级屏障；绝不能位于 <code>wg_id</code> 分支内部</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="step-7-参考骨架">Step 7 参考骨架</h2>
+<p>正确编译后的 Step 7 内核具有如下顶层结构。为便于阅读，下文守卫条件采用角色名书写；在生成的 CUDA 代码中，请对照上表搜索对应的表达式。</p>
+<pre><code class="hljs language-text">// (1) Barrier inits: top level, CTA thread 0 only
+if (threadIdx.x &lt; 1) {
+  mbarrier_init(tma2mma[0..1], 1);
+  mbarrier_init(mma2tma[0..1], 1);
+  mbarrier_init(mma2ld, 1);
+  mbarrier_init(ld2mma, 128);   // arrived by all 128 WG0 threads
+}
+
+// (2) TMEM alloc: WG0 warp 0, all lanes of the issuing warp
+if (wg_id == 0 &amp;&amp; warp_id == 0) tcgen05_alloc(..., 512);
+
+// (3) Fences + __syncthreads, then phase init: producer=1, consumer=0
+
+// (4) Warp-specialized loop
+if (wg_id == 1 &amp;&amp; warp_id == 3 &amp;&amp; elect_sync) { /* TMA  */ while(valid){ ... next_tile(); } }
+if (wg_id == 1 &amp;&amp; warp_id == 0 &amp;&amp; elect_sync) { /* MMA  */ while(valid){ ... next_tile(); } }
+if (wg_id == 0)                                { /* WB   */ while(valid){ ... next_tile(); } }
+
+// (5) Cleanup: issuing warp, no lane guard
+__syncthreads();
+if (warp_id == 0) { tcgen05_relinquish_alloc_permit(); tcgen05_dealloc(..., 512); }
+</code></pre>
+<p>在修改算法之前，请先核查以下要点：</p>
+<ul>
+<li>屏障初始化位于顶层作用域，而不在某个 <code>wg_id</code> 守卫内部。</li>
+<li><code>tcgen05_alloc</code> 和 <code>tcgen05_dealloc</code> 带有 warp 守卫，但没有 lane 守卫；发射该指令的 warp 内所有 lane 都必须参与。</li>
+<li>TMA 循环与 MMA 循环均迭代 <code>K_TILES</code> 次。</li>
+<li>相位初始值为：生产者（producer）=<code>1</code>，消费者（consumer）=<code>0</code>。</li>
+</ul>
+<h2 id="故障现象速查表">故障现象速查表</h2>
+<p>从故障现象入手，但仅将其视为排查线索，而非最终定论：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>现象线索</th>
+<th>可能原因</th>
+<th>首选检查项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>内核卡死（hang），随后运行时报告 unspecified launch failure</td>
+<td>死锁</td>
+<td>屏障初始化位置、到达计数、<code>cta_sync()</code> 位置以及 <code>next_tile()</code> 的线程参与情况</td>
+</tr>
+<tr>
+<td>非法内存访问、XID 错误，或后续无关的 CUDA 调用也一并失败</td>
+<td>崩溃 / 上下文污染</td>
+<td>重启 Python，然后检查指针范围、存储生命周期和集合操作的参与线程</td>
+</tr>
+<tr>
+<td>错误行以 128 行或分块大小的条纹（stripe）形式出现</td>
+<td>同步竞态或分块索引不匹配</td>
+<td>生产者/消费者相位、调度器推进以及每个行条纹归属的 warpgroup</td>
+</tr>
+<tr>
+<td>出现 <code>NaN</code> 或明显异常的数值</td>
+<td>描述符（descriptor）、操作数配置或累加器未初始化</td>
+<td>SMEM/TMEM 描述符配置、swizzle/布局以及累加器初始化</td>
+</tr>
+<tr>
+<td>数值有限，但呈现出规律性错误模式</td>
+<td>读取了陈旧或仅部分可见的数据</td>
+<td>缺失栅栏、缺失 TMA 存储排空，或在生命周期表允许之前复用了存储</td>
+</tr>
+<tr>
+<td>输出结果正确，但未获得预期加速</td>
+<td>调度降级或资源瓶颈</td>
+<td>生成的 CUDA 路径、流水线深度、占用率（occupancy）和寄存器溢出（register spill）</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="何时需要重启-python-进程">何时需要重启 Python 进程</h2>
+<p>CUDA 错误并不总是能自行清理干净。在发生非法内存访问、XID 或“CUDA context poisoned（CUDA 上下文已污染）”错误之后，后续完全无关的调用（例如 <code>torch.randn</code>）也可能持续失败。在测试下一个修复方案之前，请务必重启 Python 进程，否则你调试的可能仍然是上一次崩溃遗留的故障，而非当前代码。</p>
+<h2 id="死锁排查">死锁排查</h2>
+<p>按以下顺序逐项检查：</p>
+<ul>
+<li>
+<p><strong>到达计数与初始化计数不匹配。</strong> 常见情形：调用了 <code>MBarrier.init(128)</code>，但 <code>arrive</code> 被包在了 <code>if warp_id == 0: if lane_id == 0:</code> 守卫内部，导致只有 1 个线程到达，<code>wait</code> 永远无法返回。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>屏障类型</th>
+<th><code>init(count)</code></th>
+<th>完成回报方式</th>
+<th>到达次数（Arrivals）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TMABar</code>（tma-&gt;mma）</td>
+<td>1</td>
+<td>被选中的生产者线程调用 <code>arrive(stage, bytes)</code>；TMA 引擎随后完成对应字节数的传输</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>TCGen05Bar</code>（mma-&gt;tma, mma-&gt;ld）</td>
+<td>1</td>
+<td>被选中的 MMA 线程调用 <code>tcgen05.commit</code>；MMA 完成时由硬件回报到达</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>MBarrier</code>（ld-&gt;mma）</td>
+<td>128</td>
+<td>WG0 全部线程各自调用 <code>arrive</code></td>
+<td>128</td>
+</tr>
+</tbody>
+</table></div>
+</li>
+<li>
+<p><strong>屏障初始化嵌套在 <code>wg_id</code> 守卫内部。</strong> <code>.init()</code> 会降级为 <code>if threadIdx.x &lt; 1:</code>，即仅由 CTA 线程 0 执行。CTA 线程 0 位于 WG0 中，因此 <code>if wg_id == 1:</code> 会导致没有任何线程执行该初始化。所有初始化都必须位于顶层；在 <code>inspect_source()</code> 输出中运行 <code>grep mbarrier_init</code> 进行验证。</p>
+</li>
+<li>
+<p><strong><code>cta_sync()</code> 位于单个 warpgroup 分支内部。</strong> <code>cta_sync</code> 对应 <code>__syncthreads()</code>，要求整个 CTA 的全部线程共同到达。如果写在 <code>if wg_id == 0:</code> 内部，WG1 永远不会到达该点。单个 warpgroup 内部的同步应使用 <code>T.cuda.warpgroup_sync(10)</code>。</p>
+</li>
+<li>
+<p><strong>消费者 warpgroup 中的部分线程跳过了 <code>tile_scheduler.next_tile()</code>。</strong> 调度器维护的是每线程（per-thread）状态；跳过该调用的线程可能会陷入无限循环。</p>
+</li>
+<li>
+<p><strong>TMA 与 MMA 对 K 维分块数（K-tile count）不一致。</strong> 如果 MMA 执行了 <code>K_TILES - 1</code> 次而不是 <code>K_TILES</code> 次，屏障相位就会发生漂移，并在第二个外层分块（outer tile）处死锁。</p>
+</li>
+<li>
+<p><strong><code>PipelineState</code> 初始相位错误。</strong> 生产者以 <code>phase=1</code> 启动，从而第一次 <code>wait</code> 直接通过；消费者以 <code>phase=0</code> 启动，从而第一次 <code>wait</code> 阻塞等待。如果两者从相同相位启动，第一次交接就可能立刻死锁。</p>
+</li>
+</ul>
+<h2 id="崩溃与上下文污染">崩溃与上下文污染</h2>
+<p>常见原因包括：</p>
+<ul>
+<li><strong>在 <code>pool.commit()</code> 之后调用 <code>pool.alloc</code>。</strong> 屏障封装对象会在内部调用 <code>alloc</code>。正确顺序应为：<code>tmem_addr -&gt; barrier wrappers -&gt; move_base_to(1024) -&gt; Asmem / Bsmem / Dsmem -&gt; commit()</code>。</li>
+<li><strong>给 <code>tcgen05.alloc</code> 或 <code>tcgen05.dealloc</code> 加了 lane 守卫。</strong> 发射该指令的 warp 必须由全部 lane 共同参与。加上 <code>if lane_id == 0:</code> 会导致只有单个线程执行，属于未定义行为。</li>
+<li><strong>在 <code>tcgen05.dealloc</code> 之前缺失 <code>cta_sync()</code>。</strong> 写回线程仍在读取数据时，TMEM 就已经被释放。</li>
+<li><strong>GMEM 或 SMEM 越界访问。</strong> 将规模缩小至单个分块，检查调度器的 <code>m_idx</code> / <code>n_idx</code>，并确认当前张量形状是内核分块（tile）或 cluster 分块的整数倍。</li>
+</ul>
+<h2 id="计算结果错误">计算结果错误</h2>
+<p>在凭猜测修改代码之前，先根据错误输出的特征模式进行分类。整条行条纹（row stripes）出错通常指向生产者/消费者相位、分块索引或角色归属不匹配；<code>NaN</code> 输出通常指向描述符配置、操作数配置或累加器未初始化；数值有限但呈规律性错误，通常意味着消费者读取到了旧分块、部分写入的分块，或存储操作尚未排空（drain）的数据。</p>
+<ul>
+<li><strong><code>tcgen05.commit</code> 位于 <code>elect_sync</code> 之外。</strong> 全部 32 个线程都会创建 commit group；其余 31 个空 commit group 会立即向 mbarrier 发出完成信号，导致 TMA 在 MMA 读取之前就覆写了 SMEM。</li>
+<li><strong>在 TMA 存储之前缺失 <code>fence.proxy_async(&quot;shared::cta&quot;)</code>。</strong> TMA 引擎可能看不到普通线程对 SMEM 的写入。</li>
+<li><strong>在 TMA 存储之后缺失 <code>T.ptx.cp.async_.bulk.commit_group()</code> 以及 <code>T.ptx.cp.async_.bulk.wait_group.read(0)</code>。</strong> 下一个分块可能在 TMA 引擎读完之前就复用了 Dsmem。</li>
+<li><strong>持久化内核（persistent kernel）在 <code>1024x1024</code> 等小尺寸下间歇性失败。</strong> 较大尺寸下较长的 K 维循环可能会掩盖这一竞态。请重新检查分块之间的相位重置以及 TMA 存储的 commit/wait 配对。</li>
+<li><strong>在 MMA 完成与 TMEM 加载之间缺失 <code>fence.after_thread_sync()</code>。</strong> 等待 <code>mma2ld</code> 完成确实确认了 MMA 已经执行完毕，但写回线程在发射 <code>tcgen05.ld</code> 之前，仍然需要调用 <code>T.ptx.tcgen05.fence__after_thread_sync()</code>。该栅栏用于将新线程的 TMEM 加载排序在跨线程完成通知之后。Step 7–9 将该栅栏紧接在 <code>mma2ld.wait</code> 之后。这是一条 <code>tcgen05</code> 专属的排序规则；它既不会等待 TMA 加载完成，也不会让普通线程的写入对 TMA 引擎可见——那些交接需要使用各自的 mbarrier 与 proxy-fence 协议。</li>
+</ul>
+<h2 id="结果正确但性能不达预期">结果正确但性能不达预期</h2>
+<p>如果输出结果正确但性能远低于预期，请沿用同样的检查流程：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>现象线索</th>
+<th>可能原因</th>
+<th>首选检查项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生成的 CUDA 中没有 <code>cp.async.bulk.tensor</code></td>
+<td>拷贝操作未降级为 TMA</td>
+<td>检查 TMA 的 <code>Tx.apply</code> 操作、目标架构能力以及操作数布局</td>
+</tr>
+<tr>
+<td>生成的 CUDA 中没有 <code>tcgen05</code> 路径</td>
+<td>MMA 未降级为 Blackwell Tensor Core 指令</td>
+<td>检查 <code>tcgen05</code> 的 <code>Tx.apply</code> 操作、目标架构能力以及操作数布局</td>
+</tr>
+<tr>
+<td>TMA 与 MMA 未实现重叠执行</td>
+<td>流水线过浅，或相位配置将生产者/消费者串行化了</td>
+<td>检查生成的 CUDA 中 wait / arrive / advance 的先后顺序</td>
+</tr>
+<tr>
+<td>小尺寸下正确性良好，但大尺寸下速度很差</td>
+<td>寄存器溢出、占用率不足或暂存缓冲区（staging-buffer）压力过大</td>
+<td>检查编译器资源报告；减小分块尺寸、分块写回（chunk writeback）或降低流水线深度</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="提交高质量的-issue">提交高质量的 Issue</h2>
+<p>如果故障在完成上述全部排查后依然存在，请在向 <a href="https://github.com/apache/tvm/issues">Apache TVM GitHub 仓库</a> 提交 Issue 之前先精简复现用例。请附上以下信息：</p>
+<ul>
+<li><code>tvm_tirx.__file__</code> / <code>tvm_tirx.__version__</code> 的输出以及 GPU 计算能力（capability）；</li>
+<li>能够稳定复现故障的最小张量形状；</li>
+<li>故障分类：编译期失败、死锁、崩溃、结果错误，还是结果正确但性能偏慢；</li>
+<li>最小可复现内核或 Notebook 单元格，连同其正确性检查代码；</li>
+<li>保存的 <code>inspect_source(&quot;cuda&quot;)</code> 完整输出，或能够展示可疑守卫、屏障或调度路径的最小代码片段。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../appendix-benchmarking/"><span class="pager-dir">← 上一章 (App A)</span><span class="pager-title">附录 A：基准测试与剖析</span></a>
+        <a class="pager-card next" href="../appendix-tirx-reference/"><span class="pager-dir">下一章 (App C) →</span><span class="pager-title">附录 C：TIRx 语言参考</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#调试内核之前的准备">调试内核之前的准备</a></li><li class="toc-h2"><a href="#调试工作流">调试工作流</a></li><li class="toc-h2"><a href="#梳理数据交接关系">梳理数据交接关系</a></li><li class="toc-h2"><a href="#编译失败排查">编译失败排查</a></li><li class="toc-h2"><a href="#检查生成的-cuda-代码">检查生成的 CUDA 代码</a></li><li class="toc-h2"><a href="#step-7-参考骨架">Step 7 参考骨架</a></li><li class="toc-h2"><a href="#故障现象速查表">故障现象速查表</a></li><li class="toc-h2"><a href="#何时需要重启-python-进程">何时需要重启 Python 进程</a></li><li class="toc-h2"><a href="#死锁排查">死锁排查</a></li><li class="toc-h2"><a href="#崩溃与上下文污染">崩溃与上下文污染</a></li><li class="toc-h2"><a href="#计算结果错误">计算结果错误</a></li><li class="toc-h2"><a href="#结果正确但性能不达预期">结果正确但性能不达预期</a></li><li class="toc-h2"><a href="#提交高质量的-issue">提交高质量的 Issue</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

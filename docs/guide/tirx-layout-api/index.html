@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 11 章：TIRx Layout API 与编译期布局变换代数 · 交互精学版 · Modern GPU Programming</title>
+  <meta name="description" content="CuTe 风格 Layout 组合、补集、分块切片与编译期 Swizzle 代码生成" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../tirx-layout-api/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link active" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 11 · 交互精学版</div>
+        <h1 class="chapter-title">第 11 章：TIRx Layout API 与编译期布局变换代数</h1>
+        <p class="chapter-subtitle">CuTe 风格 Layout 组合、补集、分块切片与编译期 Swizzle 代码生成</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../../tirx-layout-api/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>本章核心直觉：把数据布局从“人工心算注释”升级为一等编译期类型</strong></p>
+<ul>
+<li><strong><code>TileLayout</code></strong>：用仿射三元组 <code>S[...]</code>（分片）+ <code>R[...]</code>（副本）+ <code>O</code>（偏移），把逻辑坐标精确映射到<strong>具名硬件轴</strong>（<code>laneid</code>、<code>warpid</code>、<code>TLane</code>、<code>TCol</code>、<code>m</code> 等），描述整个张量分块在计算与存储拓扑中的物理落点。</li>
+<li><strong><code>apply()</code> 与 <code>layout.replica</code> 分工</strong>：<code>TileLayout.apply()</code> 仅求值基础物理坐标 $D(x) + O$；副本信息保留在 <code>layout.replica</code> 中，由消费该布局的 Tile 操作（如 <code>tcgen05</code>、TMA、<code>Tx.apply</code>）统一解释执行。</li>
+<li><strong><code>ComposeLayout</code></strong>：当需要非仿射的共享内存 XOR Swizzle 时，把“线性 <code>m</code> 轴上的仿射 <code>TileLayout</code>”与“位级异或置换 $\sigma_{M,B,S}$”复合为一个完整布局对象，同时服务于编译器地址降级与 TMA / UMMA 硬件描述符校验。</li>
+</ul>
+</div>
+<p>在第 3 章建立了“形状-步长-复制-偏移”的数据布局数学模型后，本章解决的核心工程问题是：<strong>如何在 TIRx 程序中把这套模型构造为可绑定到 Buffer 的一等对象，并在编译期完成组合、补集、切片与 Swizzle 代码生成。</strong></p>
+<hr>
+<h2 id="一将物理布局绑定到-tirx-buffer">一、将物理布局绑定到 TIRx Buffer</h2>
+<p>在传统 CUDA Kernel 中，哪个线程持有哪几个累加器、TMEM 的哪一列存放缩放因子，往往只能散落在冗长的下标算术和注释里。而在 TIRx 中，一个 <code>128×256</code> 的 Blackwell TMEM 分块可以直接写作：</p>
+<pre><code class="hljs language-python">S[(<span class="hljs-number">128</span>, <span class="hljs-number">256</span>) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]
+</code></pre>
+<p>并在设备端入口（Device Entry）中构造为 <code>TileLayout</code> 对象，直接挂载到 TMEM 缓冲区声明上：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Inside a device entry, after tcgen05.alloc has filled tmem_addr:</span>
+layout = TileLayout(S[(<span class="hljs-number">128</span>, <span class="hljs-number">256</span>) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)])
+tmem = T.cuda.decl_tmem(tmem_addr[<span class="hljs-number">0</span>], ty_args=[T.Tensor(
+    (<span class="hljs-number">128</span>, <span class="hljs-number">256</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;tmem&quot;</span>, layout=layout,
+)])
+</code></pre>
+<p>一旦 <code>layout</code> 成为 <code>T.Tensor</code> 的类型属性，后续的 Tile 操作就可以直接读取缓冲区自带的物理布局，无需在每条指令处反复重写 lane、寄存器或线性地址映射逻辑。</p>
+<p>相关 API 分别位于布局模块与 CUDA 后端轴/布局模块中：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> tvm_tirx.tirx.layout <span class="hljs-keyword">import</span> Axis, TileLayout, ComposeLayout, S, R
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.axis <span class="hljs-keyword">import</span> laneid, warpid, tid_in_wg, TLane, TCol
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.layout <span class="hljs-keyword">import</span> tmem_datapath_layout
+
+m = Axis.get(<span class="hljs-string">&quot;m&quot;</span>)
+</code></pre>
+<h3 id="两个最容易踩坑的语义细节">两个最容易踩坑的语义细节</h3>
+<div class="callout"><p><strong>工程辨析 1：为什么没有 <code>@reg</code> 轴？<code>m</code> 轴到底指哪级存储？</strong></p>
+<p>第 3 章在概念推导中使用 <code>@reg</code> 来区分线程局部的寄存器分片槽位；但在当前 TIRx API 中，<strong>并未单独注册名为 <code>reg</code> 的具名轴</strong>。当一个 <code>TileLayout</code> 绑定到寄存器支撑的局部缓冲区（register-backed local buffer）时，省略轴标签的步长默认落在 <code>m</code> 轴上，表示该线程局部的线性寄存器槽位索引。底层数据实际驻留在寄存器、共享内存还是全局内存，完全由 <strong>Buffer 的 <code>scope</code></strong> 决定——<code>m</code> 本身只代表“默认线性存储轴”。</p>
+</div>
+<div class="callout"><p><strong>工程辨析 2：存储轴（<code>m</code> 与 <code>TCol</code>）的步长按“元素”而非“硬件字”计量</strong></p>
+<p>对于 <code>m</code> 和 <code>TCol</code> 等存储轴，步长单位永远是<strong>缓冲区元素个数（buffer elements）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Buffer 数据类型</th>
+<th>单元素位宽</th>
+<th>单个 32-bit 硬件 TMEM Col 打包元素数</th>
+<th>元素索引 <code>s</code> 到硬件 <code>(Col, sub_offset)</code> 换算</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>float32</code> / <code>int32</code></td>
+<td>32 bit（4B）</td>
+<td>1 个元素</td>
+<td>硬件 Col = <code>s</code>，一一对应</td>
+</tr>
+<tr>
+<td><code>float16</code> / <code>bfloat16</code></td>
+<td>16 bit（2B）</td>
+<td>2 个元素</td>
+<td>硬件 Col = <code>s // 2</code>，半字偏移 = <code>s % 2</code></td>
+</tr>
+<tr>
+<td><code>float8</code> / <code>uint8</code>（缩放因子）</td>
+<td>8 bit（1B）</td>
+<td>4 个元素</td>
+<td>硬件 Col = <code>s // 4</code>，字节偏移 = <code>s % 4</code></td>
+</tr>
+</tbody>
+</table></div>
+</div>
+<p>下面是一个典型的跨线程寄存器分片（register fragment）布局，它同时用到了 <code>laneid</code>、<code>warpid</code> 与默认轴 <code>m</code>，而且同一个物理轴 <code>laneid</code> 出现了两次：</p>
+<pre><code class="hljs language-python">frag = TileLayout(
+    S[(<span class="hljs-number">8</span>, <span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">2</span>) : (<span class="hljs-number">4</span>@laneid, <span class="hljs-number">1</span>@warpid, <span class="hljs-number">1</span>@laneid, <span class="hljs-number">1</span>)]
+)
+</code></pre>
+<p>第一个 iter（范围 8、步长 <code>4@laneid</code>）控制 <code>laneid</code> 的高位步进，第三个 iter（范围 4、步长 <code>1@laneid</code>）控制 <code>laneid</code> 的低位步进，两者相加恰好覆盖全部 32 条 lane（$8 \times 4 = 32$）；最后一个步长 <code>1</code> 省略了轴标签，自动归属默认轴 <code>m</code>。</p>
+<hr>
+<h2 id="二tilelayout-仿射模型与具名硬件轴体系">二、<code>TileLayout</code> 仿射模型与具名硬件轴体系</h2>
+<h3 id="21-三段式语法与集合值定义">2.1 三段式语法与集合值定义</h3>
+<p><code>TileLayout</code> 是 TIRx 中最核心的仿射布局对象，由<strong>分片（Shard <code>S[...]</code>）</strong>、<strong>副本（Replica <code>R[...]</code>）</strong>与<strong>固定偏移（Offset <code>O</code>）</strong>三部分线性拼接而成：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 1. 仅含分片</span>
+TileLayout(S[shape : strides])
+
+<span class="hljs-comment"># 2. 分片 + 副本</span>
+TileLayout(S[shape : strides] + R[replica_shape : replica_stride])
+
+<span class="hljs-comment"># 3. 分片 + 副本 + 固定偏移</span>
+TileLayout(S[shape : strides] + R[replica_shape : replica_stride] + offset)
+</code></pre>
+<p>在 API 内部，无论是 Shard 还是 Replica，每一个迭代维度（iter）都是一个标准三元组：</p>
+<pre><code class="hljs language-text">(extent, stride, axis)
+</code></pre>
+<ul>
+<li><strong><code>extent</code>（$e_k$）</strong>：该维度包含的离散位置数，合法分量范围为 $c_k \in [0, e_k)$。</li>
+<li><strong><code>stride</code>（$s_k$）</strong>：分量每递增 1，在对应物理轴上前进的步长。</li>
+<li><strong><code>axis</code>（$a_k$）</strong>：该步长所作用的具名物理轴。</li>
+</ul>
+<p>三部分协同作用的精确数学语义是一个<strong>集合值映射（set-valued map）</strong>：</p>
+<pre><code class="hljs language-text">L(x) = { D(x) + r + O | r in R }
+</code></pre>
+<p>写作标准数学形式：</p>
+<p>\[
+\mathcal{L}(x) = \left\{\, D(x) + r + O \;\middle|\; r \in \mathcal{R} \,\right\}
+\]</p>
+<p>其中：</p>
+<ol>
+<li><strong>$D(x)$（Shard 贡献）</strong>：将逻辑坐标 $x$ 按 <code>S[...]</code> 拆分后，各分量乘以其具名步长并按轴累加得到的基础坐标。</li>
+<li><strong>$r \in \mathcal{R}$（Replica 枚举）</strong>：副本 iter（例如 <code>R[2 : 4@warpid]</code>）<strong>不依赖于逻辑坐标 $x$</strong>，而是在物理空间中枚举所有拷贝的相对偏移集合 $\mathcal{R}$。若无 <code>R[...]</code>，则 $\mathcal{R} = \{0\}$，映射退化为单值函数；若有 <code>R[2 : 4@warpid]</code>，则 $\mathcal{R} = \{0@\text{warpid},\; 4@\text{warpid}\}$。</li>
+<li><strong>$O$（Offset 平移）</strong>：固定偏移向量（例如 <code>5@warpid</code>），无条件叠加到所有映射坐标上，用于定位分块起始位置或在同一硬件资源上划分多个互不重叠的子区域。</li>
+</ol>
+<p>完整组合示例与底层等价构造接口如下：</p>
+<pre><code class="hljs language-python">layout = TileLayout(
+    S[(<span class="hljs-number">8</span>, <span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">2</span>) : (<span class="hljs-number">4</span>@laneid, <span class="hljs-number">1</span>@warpid, <span class="hljs-number">1</span>@laneid, <span class="hljs-number">1</span>)]
+    + R[<span class="hljs-number">2</span> : <span class="hljs-number">4</span>@warpid]
+    + <span class="hljs-number">5</span>@warpid
+)
+</code></pre>
+<pre><code class="hljs language-python">TileLayout.from_iters(shard, replica, offset)
+</code></pre>
+<p>从左到右读这段定义：<code>S[...]</code> 把逻辑分块排布到 lane/warp/寄存器上，<code>R[2 : 4@warpid]</code> 在相隔 4 个 warp 的位置放置第二份完全相同的物理拷贝，<code>5@warpid</code> 把所有位置整体沿 <code>warpid</code> 轴平移 5 个 warp。</p>
+<h3 id="22-具名轴named-axes硬件坐标全景">2.2 具名轴（Named Axes）硬件坐标全景</h3>
+<p>在 TIRx 中，轴名称本身就是坐标类型的一部分——不同轴上即使整数值相同，也指向完全不同的硬件实体（例如 <code>1@tx</code> $\neq$ <code>1@tid_in_wg</code>，<code>1@laneid</code> $\neq$ <code>1@TLane</code>）。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>轴名称（Axis）</th>
+<th>所属硬件层级</th>
+<th>精确含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bx</code>, <code>by</code>, <code>bz</code></td>
+<td>Grid 级</td>
+<td>CTA（Thread Block）在 Grid 中的三维坐标</td>
+</tr>
+<tr>
+<td><code>cbx</code>, <code>cby</code>, <code>cbz</code></td>
+<td>Cluster 级</td>
+<td>CTA 在 Blackwell / Hopper Cluster 内的三维坐标</td>
+</tr>
+<tr>
+<td><code>tx</code></td>
+<td>CTA 级</td>
+<td>线程在 CTA 内的线性编号</td>
+</tr>
+<tr>
+<td><code>wgid</code>, <code>tid_in_wg</code>, <code>wid_in_wg</code></td>
+<td>Warpgroup 级</td>
+<td>Warpgroup 编号（128 线程组），以及线程/Warp 在 Warpgroup 内的局部编号</td>
+</tr>
+<tr>
+<td><code>warpid</code>, <code>laneid</code></td>
+<td>Warp / Thread 级</td>
+<td>Warp 编号（32 线程一组），以及线程在 Warp 内的 Lane 编号（0–31）</td>
+</tr>
+<tr>
+<td><code>m</code></td>
+<td>线性存储空间</td>
+<td>默认线性物理轴；具体位于寄存器、SMEM 还是 GMEM 由 Buffer <code>scope</code> 决定</td>
+</tr>
+<tr>
+<td><code>TLane</code>, <code>TCol</code></td>
+<td>Blackwell TMEM</td>
+<td>TMEM 二维物理阵列的 Lane 行坐标（0–127）与 Col 列坐标（按元素计数）</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="hljs language-text">计算拓扑轴（Execution Hierarchy）                    存储拓扑轴（Storage Hierarchy）
+===================================                  ===================================
+Grid ──▶ (bx, by, bz)                                Register / SMEM / GMEM ──▶ m (线性元素地址)
+  └─▶ Cluster ──▶ (cbx, cby, cbz)
+        └─▶ CTA ──▶ tx                               Blackwell TMEM (2D) ───▶ TLane (0..127)
+              ├─▶ Warpgroup ──▶ wgid                                       └──▶ TCol  (按元素步长)
+              │     ├─▶ wid_in_wg (0..3)
+              │     └─▶ tid_in_wg (0..127)
+              └─▶ Warp ──▶ warpid
+                    └─▶ Thread ──▶ laneid (0..31)
+</code></pre>
+<hr>
+<h2 id="三正向映射-apply-的算术推导与位域解剖">三、正向映射 <code>apply()</code> 的算术推导与位域解剖</h2>
+<p><code>layout.apply(...)</code> 从逻辑坐标出发，计算<strong>基础物理坐标 $D(x) + O$</strong>（<strong>不枚举 <code>layout.replica</code></strong>）。它提供三种调用重载：</p>
+<pre><code class="hljs language-python">layout.apply(linear_coord)
+layout.apply(*shard_coord)
+layout.apply(*logical_coord, shape=input_shape)
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>调用形式</th>
+<th>省去的步骤</th>
+<th>适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>layout.apply(linear_coord)</code></td>
+<td>省去步骤 1（逻辑展平）</td>
+<td>已有逻辑线性索引 <code>flat</code></td>
+</tr>
+<tr>
+<td><code>layout.apply(*shard_coord)</code></td>
+<td>省去步骤 1 和步骤 2（展平与拆分）</td>
+<td>直接按 <code>S[...]</code> 各 iter 分量传入</td>
+</tr>
+<tr>
+<td><code>layout.apply(*logical_coord, shape=input_shape)</code></td>
+<td>执行完整三步</td>
+<td>输入逻辑张量形状与 Shard iter 秩或分解方式不同</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="31-完整三步求值公式">3.1 完整三步求值公式</h3>
+<p>设输入逻辑坐标为 $x = (x_0, x_1, \dots, x_{r-1})$，逻辑张量形状为 $(S_0, S_1, \dots, S_{r-1})$，分片 iter 范围为 $(e_0, e_1, \dots, e_{n-1})$、步长为 $(s_0, s_1, \dots, s_{n-1})$、所属轴为 $(a_0, a_1, \dots, a_{n-1})$：</p>
+<ol>
+<li><strong>步骤 1 — 行优先展平（Row-major Flattening）</strong>：</li>
+</ol>
+<pre><code class="hljs language-text">flat = x0 * S1 * S2 * ... * Sr-1
+     + x1 * S2 * ... * Sr-1
+     + ...
+     + xr-2 * Sr-1
+     + xr-1
+</code></pre>
+<p>\[
+\text{flat} = \sum_{d=0}^{r-1} x_d \cdot \left(\prod_{p=d+1}^{r-1} S_p\right)
+\]</p>
+<ol start="2">
+<li><strong>步骤 2 — 按 Shard Extents 做混合基数拆分（Mixed-Radix Splitting）</strong>：
+将 <code>flat</code> 依次按 $(e_0, e_1, \dots, e_{n-1})$ 拆分为 $(c_0, c_1, \dots, c_{n-1})$：</li>
+</ol>
+<p>\[
+c_k = \left\lfloor \frac{\text{flat}}{\prod_{p=k+1}^{n-1} e_p} \right\rfloor \bmod e_k, \qquad k = 0, 1, \dots, n-1
+\]</p>
+<ol start="3">
+<li><strong>步骤 3 — 按轴线性累加并加偏移</strong>：
+每个分量贡献 <code>ck * sk @ ak</code>，同一物理轴 $a$ 上的贡献全部求和，再加上该轴的固定偏移 $O_a$：</li>
+</ol>
+<p>\[
+\text{coord}[a] = O_a + \sum_{k:\, a_k = a} c_k \cdot s_k
+\]</p>
+<h3 id="32-完整数值追踪与二进制位路由图">3.2 完整数值追踪与二进制位路由图</h3>
+<p>对前面的复合布局：</p>
+<pre><code class="hljs language-python">layout = TileLayout(
+    S[(<span class="hljs-number">8</span>, <span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">2</span>) : (<span class="hljs-number">4</span>@laneid, <span class="hljs-number">1</span>@warpid, <span class="hljs-number">1</span>@laneid, <span class="hljs-number">1</span>)]
+    + R[<span class="hljs-number">2</span> : <span class="hljs-number">4</span>@warpid]
+    + <span class="hljs-number">5</span>@warpid
+)
+layout.apply(<span class="hljs-number">1</span>, <span class="hljs-number">3</span>, shape=[<span class="hljs-number">8</span>, <span class="hljs-number">16</span>])
+
+<span class="hljs-comment"># {&quot;laneid&quot;: 5, &quot;warpid&quot;: 5, &quot;m&quot;: 1}</span>
+</code></pre>
+<p>我们来逐步核对结果，并观察其底层的<strong>位域路由结构</strong>（因为所有 extent 恰好都是 2 的幂，混合基数拆分退化为直接切分二进制比特！）：</p>
+<ol>
+<li><strong>展平</strong>：在行优先 <code>(8, 16)</code> 形状中，$(i, j) = (1, 3)$ 的线性索引为：
+\[\text{flat} = 1 \times 16 + 3 = 19 = (\texttt{001\_0\_01\_1})_2\]</li>
+<li><strong>按 <code>(8, 2, 4, 2)</code> 拆分</strong>（对应位宽 <code>3 bit, 1 bit, 2 bit, 1 bit</code>，后缀乘积为 <code>16, 8, 2, 1</code>）：
+<ul>
+<li>$c_0 = \lfloor 19 / 16 \rfloor \bmod 8 = 1$（高 3 位 <code>001</code>）</li>
+<li>$c_1 = \lfloor 19 / 8 \rfloor \bmod 2 = 0$（第 3 位 <code>0</code>）</li>
+<li>$c_2 = \lfloor 19 / 2 \rfloor \bmod 4 = 1$（第 2–1 位 <code>01</code>）</li>
+<li>$c_3 = 19 \bmod 2 = 1$（最低位 <code>1</code>）
+即 <code>(c0, c1, c2, c3) = (1, 0, 1, 1)</code>。</li>
+</ul>
+</li>
+<li><strong>按轴加权求和 + 固定偏移</strong>：
+<ul>
+<li><code>laneid</code> $= c_0 \times 4 + c_2 \times 1 = 1 \times 4 + 1 \times 1 = 5$</li>
+<li><code>warpid</code> $= c_1 \times 1 + 5 = 0 + 5 = 5$</li>
+<li><code>m</code> $= c_3 \times 1 = 1$</li>
+</ul>
+</li>
+</ol>
+<pre><code class="hljs language-text">逻辑坐标 (i, j) in (8, 16) 的 7-bit 展平索引 flat = 16*i + j:
+
+  bit:  [ b6  b5  b4 ] [ b3 ] [ b2  b1 ] [ b0 ]
+         └────┬─────┘   └─┬┘   └───┬──┘   └─┬┘
+              │           │        │        └──▶ c3 * 1        ──▶ m      = j mod 2
+              │           │        └───────────▶ c2 * 1@laneid ──┐
+              │           └────────────────────▶ c1 * 1@warpid ──┼─▶ (+5) ──▶ warpid = floor(j/8) + 5
+              └────────────────────────────────▶ c0 * 4@laneid ──┘          (+{0,4} via Replica!)
+                                                     │
+                                                     ▼
+                                            laneid = 4*i + (floor(j/2) mod 4)
+</code></pre>
+<p>由此立即可得整个 <code>(8, 16)</code> 逻辑分块的闭式映射：</p>
+<pre><code class="hljs language-text">laneid = 4 * i + (floor(j / 2) mod 4)
+warpid = floor(j / 8) + 5
+m      = j mod 2
+</code></pre>
+<p>由于 <code>apply()</code> 不展开副本，它仅返回基础坐标 <code>warpid = 5</code>；而 <code>R[2 : 4@warpid]</code> 告诉消费该布局的 Tile 操作：整个逻辑分块既存在于 <strong>warp 5 和 warp 6</strong>，同时也在 <strong>warp 9 和 warp 10</strong> 上有一份完全相同的物理副本。</p>
+<hr>
+<h2 id="四blackwell-tmem-累加器缩放因子与常用构造器">四、Blackwell TMEM 累加器、缩放因子与常用构造器</h2>
+<h3 id="41-非-2-的幂多级-tmem-累加器布局">4.1 非 2 的幂多级 TMEM 累加器布局</h3>
+<p>Blackwell 的每个 SM 拥有 128 行（<code>TLane</code>）的二维片上 TMEM。看下面这个带两级缓冲（2 stages）的累加器布局：</p>
+<pre><code class="hljs language-python">layout = TileLayout(
+    S[(<span class="hljs-number">2</span>, <span class="hljs-number">128</span>, <span class="hljs-number">112</span>) : (<span class="hljs-number">112</span>@TCol, <span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]
+)
+</code></pre>
+<p>由于逻辑形状与分片范围完全一致，元素 <code>(a, l, c)</code> 直接映射为：</p>
+<pre><code class="hljs language-text">TLane = l
+TCol  = 112 * a + c
+</code></pre>
+<p>两级缓冲一共精确占据 <code>TCol in [0, 224)</code>，完全不需要为了对齐 2 的幂而把 112 填充（pad）到 128！这种紧凑设计在<strong>分块缩放 FP8 GEMM（block-scaled FP8 GEMM）</strong>中至关重要：把两级累加器紧压在 224 列内，恰好在单次 256 列（或 512 列 TMEM 分区）的预算中空出剩余列，用来并排存放 A/B 矩阵的块缩放因子（scale factors）。</p>
+<h3 id="42-缩放因子scale-factor副本布局与-8-bit-字节打包">4.2 缩放因子（Scale-Factor）副本布局与 8-bit 字节打包</h3>
+<p>与“一元素一坐标”的累加器不同，Blackwell 分块缩放 MMA 要求同一组 32 行的缩放因子能被 4 个 warp 各自的 32-lane TMEM 窗口同时读到。其核心重复原子块（<code>32 × sf_per_mma</code>）写作：</p>
+<pre><code class="hljs language-python">scale = TileLayout(
+    S[(<span class="hljs-number">32</span>, sf_per_mma) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]
+    + R[<span class="hljs-number">4</span> : <span class="hljs-number">32</span>@TLane]
+)
+</code></pre>
+<p>对于逻辑坐标 <code>(r, s)</code>：</p>
+<ul>
+<li><strong>Shard 基础映射</strong>：<code>TLane = r</code>，<code>TCol = s</code>。</li>
+<li><strong>8-bit 硬件列打包</strong>：由于每个缩放因子仅占 1 字节，而每列硬件 TMEM Col 宽 4 字节（32-bit），4 个相邻的 <code>s</code> 会被打包进同一个硬件 Col：
+\[\text{hw\_col} = \lfloor s / 4 \rfloor, \qquad \text{byte\_pos} = s \bmod 4\]</li>
+<li><strong>Replica 跨 Warp 广播复制</strong>：<code>R[4 : 32@TLane]</code> 产生 4 份物理拷贝：</li>
+</ul>
+<pre><code class="hljs language-text">TLane = r + 32 * q, where q in {0, 1, 2, 3}
+TCol  = s
+</code></pre>
+<pre><code class="hljs language-text">Blackwell TMEM (128 TLanes × 32-bit HW Cols)
+                   HW Col = s // 4 (每列打包 4 个 8-bit Scale: byte 0..3)
+                 ┌─────────────────────────────────────────┐
+TLane   0 ..  31 │ Warp 0 窗口：拷贝 q=0 (逻辑行 r = 0..31) │
+                 ├─────────────────────────────────────────┤
+TLane  32 ..  63 │ Warp 1 窗口：拷贝 q=1 (逻辑行 r = 0..31) │  ◀── 由 R[4 : 32@TLane]
+                 ├─────────────────────────────────────────┤      描述的 4 份物理副本
+TLane  64 ..  95 │ Warp 2 窗口：拷贝 q=2 (逻辑行 r = 0..31) │
+                 ├─────────────────────────────────────────┤
+TLane  96 .. 127 │ Warp 3 窗口：拷贝 q=3 (逻辑行 r = 0..31) │
+                 └─────────────────────────────────────────┘
+</code></pre>
+<p>完整缩放因子布局只需在此原子块外层再叠加 M 维度与 K-缩放块维度的 iter 即可（对应硬件数据通路详见第 4 章）。可以看到，累加器与缩放因子统一在完全相同的 <code>TileLayout</code> 抽象之下，唯一的区别在于是否引入 <code>R[...]</code>。</p>
+<h3 id="43-内置构造器与显式寄存器视图">4.3 内置构造器与显式寄存器视图</h3>
+<p>对于 <code>tcgen05.mma</code> 的标准硬件数据通路，无需手工拼写步长，直接使用内置构造器：</p>
+<pre><code class="hljs language-python">tmem_datapath_layout(datapath, rows, cols)
+</code></pre>
+<ul>
+<li><code>datapath=&quot;D&quot;</code>：对应 <code>M=128</code> 时的直接行映射（direct row mapping）。</li>
+<li><code>datapath=&quot;F&quot;</code>：对应 <code>M=64</code> 时将行分散映射到多个 Lane 区域的映射模式。</li>
+</ul>
+<p>在 Epilogue 阶段通过 <code>tcgen05.ld</code> / <code>tcgen05.st</code> 在 TMEM 与寄存器之间搬运数据时，Warpgroup 中“每线程一行”的寄存器布局可直接写为：</p>
+<pre><code class="hljs language-python">TileLayout(S[(<span class="hljs-number">128</span>, cols) : (<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)])
+</code></pre>
+<p>配合 <code>Tx.apply</code> 与选定的 <code>tcgen05.ld</code> / <code>tcgen05.st</code> 操作码，每个 warp 独立访问自己的 32-lane TMEM 分区，且操作数视图形状必须与指令形状严格一致。</p>
+<hr>
+<h2 id="五深度扩展layout-组合补集与切片代数">五、深度扩展：Layout 组合、补集与切片代数</h2>
+<p>为了在实际编写复杂 GEMM / FlashAttention-4 Kernel 时游刃有余，我们需要把 <code>TileLayout</code> 放入完整的 <strong>CuTe / TIRx 布局代数框架</strong>中理解四大基本变换：<strong>组合（Composition）</strong>、<strong>补集（Complement）</strong>、<strong>切片（Slicing）</strong>与<strong>复制（Replication）</strong>。</p>
+<h3 id="51-布局组合compositiona-circ-b">5.1 布局组合（Composition：$A \circ B$）</h3>
+<p>给定两个布局 $A$ 与 $B$，其函数复合定义为：</p>
+<p>\[
+(A \circ B)(x) = A\bigl(B(x)\bigr)
+\]</p>
+<p>组合的合法前提是：<strong>内层布局 $B$ 的值域必须是单一线性索引（即只落在默认轴 <code>m</code> 上），并且被外层布局 $A$ 的逻辑定义域覆盖</strong>。在 TIRx 中存在两种核心组合情形：</p>
+<ol>
+<li><strong>仿射 $\circ$ 仿射（Affine-Affine Composition）</strong>：
+设 $B = \text{S}[(e'_0, \dots) : (s'_0@m, \dots)]$ 表示从一个大张量中抽取子块或重排遍历顺序，$A = \text{S}[(e_0, \dots) : (s_0@a_0, \dots)]$ 表示大张量的物理排布。只要 $B$ 的每个 iter 步长与范围能整除（或被整除于）$A$ 的后缀乘积边界，复合结果 $A \circ B$ 依然是一个干净的单项 <code>TileLayout</code>——编译期只需按混合基数重新拆分并相乘步长即可折叠（fold）掉中间层。</li>
+<li><strong>非仿射 Swizzle $\circ$ 仿射 Tile（<code>ComposeLayout</code>）</strong>：
+当外层映射 $A = \sigma_{M,B,S}$ 是共享内存的 XOR 比特置换时，由于异或运算在整数环上不是线性函数（$\sigma(u+v) \neq \sigma(u) + \sigma(v)$），它<strong>无法</strong>折叠进仿射的 <code>TileLayout</code> 三元组中。因此 TIRx 专门引入 <code>ComposeLayout</code> 来保存二元复合结构 $\sigma_{M,B,S} \circ B$，并强制要求内层 <code>tile_layout</code> $B$ 只能输出默认轴 <code>m</code> 上的线性地址。</li>
+</ol>
+<h3 id="52-布局补集complementoperatornamecompa-n">5.2 布局补集（Complement：$\operatorname{comp}(A, N)$）</h3>
+<p>给定一个单射子布局 $A$（例如单个硬件原子块、单个线程或单个 Warp 覆盖的区域）与目标总大小 $N$，<strong>补集（Complement）</strong> $A^\perp = \operatorname{comp}(A, N)$ 定义为满足以下性质的最小仿射布局：</p>
+<ol>
+<li><strong>无冲突覆盖（Disjointness）</strong>：对于任意 $x \in \operatorname{dom}(A)$ 与 $y \in \operatorname{dom}(A^\perp)$，映射 $(x, y) \mapsto A(x) + A^\perp(y)$ 是单射；</li>
+<li><strong>填满目标空间（Covering）</strong>：两者的并置（concatenation）$(A, A^\perp)$ 的像恰好铺满 $[0, N)$（或目标硬件轴的全部范围）。</li>
+</ol>
+<p>补集在构造 GPU 硬件布局时无处不在——本章的三个真实示例背后全都是补集思想：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>原始原子布局 $A$</th>
+<th>目标硬件空间</th>
+<th>补集 $A^\perp$</th>
+<th>工程含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>S[32 : 1@TLane]</code>（单个 Warp 的 32-lane 窗口）</td>
+<td>128 条 TMEM Lane</td>
+<td><code>S[4 : 32@TLane]</code></td>
+<td>说明需要 4 个步长为 32 的 Warp 窗口填满 TMEM；直接解释了缩放因子副本 <code>R[4 : 32@TLane]</code> 的由来！</td>
+</tr>
+<tr>
+<td><code>S[8 : 1@m]</code>（单个 16B <code>fp16</code> 向量组）</td>
+<td>128B 行（64 个 <code>fp16</code>）</td>
+<td><code>S[8 : 8@m]</code></td>
+<td>每行恰好拆为 8 个 16B 向量组，索引即 $q = \lfloor j / 8 \rfloor$</td>
+</tr>
+<tr>
+<td><code>S[(128, 112) : (1@TLane, 1@TCol)]</code>（单级累加器）</td>
+<td>224 列 TMEM 累加器区</td>
+<td><code>S[2 : 112@TCol]</code></td>
+<td>补集给出两级流水缓冲的步长 <code>112@TCol</code>，拼接后即 <code>S[(2, 128, 112) : (112@TCol, 1@TLane, 1@TCol)]</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="53-分块与切片tiling-amp-slicing">5.3 分块与切片（Tiling &amp; Slicing）</h3>
+<p><strong>切片（Slicing）</strong>是指固定布局中一个或多个 iter 的坐标，抽取其子视图（sub-tile）。在 <code>TileLayout</code> 的三元组表示下，切片具有极其优雅的闭合代数规则：</p>
+<p>设原布局包含第 $k$ 个分片 iter $(e_k, s_k, a_k)$，将其坐标固定为常量（或循环变量）$v_0 \in [0, e_k)$：</p>
+<p>\[
+\text{Slice}_{k = v_0}\bigl(\text{S}[\dots, (e_k, s_k, a_k), \dots] + R + O\bigr)
+\;=\;
+\text{S}[\dots, \widehat{(e_k, s_k, a_k)}, \dots] + R + \bigl(O + (v_0 \cdot s_k)@a_k\bigr)
+\]</p>
+<p>也就是说：<strong>固定一个 Shard 维度，等价于从 <code>S[...]</code> 中删去该 iter，并把 $(v_0 \cdot s_k)@a_k$ 吸收进固定偏移 <code>O</code> 中！</strong></p>
+<p><strong>示例 1（抽取 TMEM 第 1 级流水累加器）</strong>：对 <code>S[(2, 128, 112) : (112@TCol, 1@TLane, 1@TCol)]</code> 在第 0 维切片 <code>a = 1</code>，立即得到：</p>
+<pre><code class="hljs language-python">TileLayout(S[(<span class="hljs-number">128</span>, <span class="hljs-number">112</span>) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)] + <span class="hljs-number">112</span>@TCol)
+</code></pre>
+<p><strong>示例 2（按 Warp 切分 Warpgroup 寄存器视图）</strong>：将 <code>TileLayout(S[(128, cols) : (1@tid_in_wg, 1)])</code> 的第 0 维先按 <code>128 = 4 × 32</code> 逻辑拆分为 <code>(4, 32, cols) : (32@tid_in_wg, 1@tid_in_wg, 1)</code>，再固定 Warp 编号 <code>w</code>（$0 \le w < 4$），得到该 Warp 专属的 32 行视图：</p>
+<pre><code class="hljs language-python">TileLayout(S[(<span class="hljs-number">32</span>, cols) : (<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)] + (<span class="hljs-number">32</span> * w)@tid_in_wg)
+</code></pre>
+<p>当该视图绑定到单 Warp 的 <code>tcgen05.ld</code> 时，偏移 <code>(32*w)@tid_in_wg</code> 恰好对齐到该 Warp 在 TMEM 中的 32-lane 分区！</p>
+<h3 id="54-四大布局代数操作速查表">5.4 四大布局代数操作速查表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>代数操作</th>
+<th>数学形式</th>
+<th>是否保持仿射性</th>
+<th>在 TIRx 中的表达方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>仿射组合</strong></td>
+<td>$A \circ B$（$A,B$ 均仿射）</td>
+<td>是</td>
+<td>折叠为新的 <code>TileLayout(S[...])</code></td>
+</tr>
+<tr>
+<td><strong>Swizzle 组合</strong></td>
+<td>$\sigma_{M,B,S} \circ B$（$B$ 仅输出 <code>m</code>）</td>
+<td><strong>否</strong>（含 XOR）</td>
+<td><code>ComposeLayout(M, B, S, tile_layout=B)</code></td>
+</tr>
+<tr>
+<td><strong>补集扩展</strong></td>
+<td>$(A, \operatorname{comp}(A, N))$</td>
+<td>是</td>
+<td>在 <code>S[...]</code> 外层拼接补集 iter（或在 <code>R[...]</code> 中复制）</td>
+</tr>
+<tr>
+<td><strong>维度切片</strong></td>
+<td>固定 $c_k = v_0$</td>
+<td>是</td>
+<td>删除第 $k$ 个 iter，叠加 <code>(v0 * sk)@ak</code> 至偏移 <code>O</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="六composelayout-与共享内存-xor-swizzle-深度剖析">六、<code>ComposeLayout</code> 与共享内存 XOR Swizzle 深度剖析</h2>
+<h3 id="61-交互实验室亲手验证-32b-64b-128b-swizzle-bank-消除">6.1 交互实验室：亲手验证 32B / 64B / 128B Swizzle Bank 消除</h3>
+<p>调节下方的 Swizzle 模式（$B \in \{0,1,2,3\}$）与访问行号（Row <code>0–7</code>），实时观察每行 8 个 16B 块的物理重排序列，以及第 0 列跨 8 行命中的 Shared Memory Bank 分布：</p>
+<div data-widget="blackwell-swizzle"></div>
+<div class="callout"><p><strong>扩展工具</strong>：如需自由编辑任意逻辑形状、<code>S[...]</code>、<code>R[...]</code> 并点选单个元素追踪全部具名轴坐标与副本，可同时打开 MLC 官方在线交互式布局探索器：<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/_static/tirx-layout-demo/index.html">MLC.AI TIRx Layout Demo ↗</a>。</p>
+</div>
+<h3 id="62-为什么行优先共享内存会产生-8-way-bank-冲突">6.2 为什么行优先共享内存会产生 8-way Bank 冲突</h3>
+<p>考虑一个行优先的 <code>(8, 64)</code> <code>float16</code> 共享内存分块：</p>
+<pre><code class="hljs language-python">TileLayout(S[(<span class="hljs-number">8</span>, <span class="hljs-number">64</span>) : (<span class="hljs-number">64</span>@m, <span class="hljs-number">1</span>@m)])
+</code></pre>
+<p>其线性元素地址为：</p>
+<pre><code class="hljs language-text">m = 64 * i + j
+</code></pre>
+<p>由于每个 <code>float16</code> 占 2 字节，一行 64 个元素恰好是 $64 \times 2 = 128$ 字节，而 NVIDIA GPU 共享内存有 32 个 4 字节宽的 Bank，一整圈 Bank 的周期正是 $32 \times 4 = 128$ 字节！因此，不同行、同一列的元素地址恰好相差 128 字节的整数倍：</p>
+<p>\[
+\text{bank}(i, 0) = \left\lfloor \frac{64 i}{2} \right\rfloor \bmod 32 = (32 i) \bmod 32 = 0
+\]</p>
+<p>8 行全部撞击在 Bank 0 上，触发严重的 8-way Bank 冲突。</p>
+<h3 id="63-composelayout-与位级-xor-变换公式">6.3 <code>ComposeLayout</code> 与位级 XOR 变换公式</h3>
+<p>TIRx 使用 <code>ComposeLayout</code> 将仿射线性分块布局与 XOR Swizzle 封装在一起：</p>
+<pre><code class="hljs language-python">ComposeLayout(
+    per_element=M,
+    swizzle_len=B,
+    atom_len=S,
+    tile_layout=tile,
+    swizzle_inner=<span class="hljs-literal">True</span>,
+)
+</code></pre>
+<p>三个核心参数均为<strong>比特数（bit counts）</strong>，作用于线性<strong>元素地址</strong> <code>m</code>：</p>
+<ul>
+<li><code>per_element = M</code>：保持原样不变的低位比特数（确保 $2^M$ 个相邻元素构成的向量访问组在物理上完全连续）。</li>
+<li><code>swizzle_len = B</code>：参与 XOR 置换的比特域宽度（决定有 $2^B$ 个互不冲突的槽位）。</li>
+<li><code>atom_len = S</code>：高位源比特域与低位目标比特域之间的距离（合法条件为 <strong>$S \ge B$</strong>）。</li>
+<li><code>swizzle_inner</code>：<code>True</code> 表示常规的“高位异或到低位”方向；<code>False</code> 表示镜像反转异或方向。若只需表示一个裸 swizzle（bare swizzle），只需将参数与覆盖一个 swizzle 周期的恒等 <code>TileLayout</code> 组合即可。</li>
+</ul>
+<pre><code class="hljs language-text">线性元素地址 m 的位域解剖（从高位 MSB 到低位 LSB）：
+
+  高地址位       源比特域 (宽 B bit)    中间间隔 (S-B bit)   目标比特域 (宽 B bit)   保留低位 (M bit)
+┌──────────┬───────────────────────┬────────────────────┬───────────────────────┬───────────────────┐
+│   ...    │  [M+S+B-1 .. M+S]     │  [M+S-1 .. M+B]    │    [M+B-1 .. M]       │     [M-1 .. 0]    │
+└──────────┴───────────┬───────────┴────────────────────┴───────────┬───────────┴───────────────────┘
+                       │                                            │                   │
+                       └────────────────── XOR ────────────────────▶⊕                   │ 原样保持
+                                                                    ▼                   ▼
+                                                         置换后的 [M+B-1 .. M]       [M-1 .. 0]
+</code></pre>
+<p>对应的位运算实现如下：</p>
+<pre><code class="hljs language-text">per_element = M
+swizzle_len = B
+atom_len    = S
+</code></pre>
+<pre><code class="hljs language-text">x = m &gt;&gt; M
+</code></pre>
+<pre><code class="hljs language-text">mask = (1 &lt;&lt; B) - 1
+
+low  = m &amp; ((1 &lt;&lt; M) - 1)
+x    = m &gt;&gt; M
+x2   = x ^ ((x &gt;&gt; S) &amp; mask)
+
+addr = (x2 &lt;&lt; M) | low
+</code></pre>
+<h3 id="64-128b-swizzle-在-8-64-float16-tile-上的完整推导">6.4 128B Swizzle 在 <code>(8, 64)</code> <code>float16</code> Tile 上的完整推导</h3>
+<p>对于 <code>float16</code>（2 字节/元素），一次 16 字节向量加载包含 $16 / 2 = 8$ 个连续元素，因此保留低位比特数为：</p>
+<pre><code class="hljs language-text">M = log2(8) = 3
+</code></pre>
+<p>128B Swizzle 模式的一行宽 128 字节（即 $128 / 16 = 8 = 2^3$ 个 16B 向量组），整个 Swizzle 原子块包含 8 行，对应 $B = 3, S = 3$：</p>
+<pre><code class="hljs language-python">tile = TileLayout(S[(<span class="hljs-number">8</span>, <span class="hljs-number">64</span>) : (<span class="hljs-number">64</span>@m, <span class="hljs-number">1</span>@m)])
+layout = ComposeLayout(
+    per_element=<span class="hljs-number">3</span>,
+    swizzle_len=<span class="hljs-number">3</span>,
+    atom_len=<span class="hljs-number">3</span>,
+    tile_layout=tile,
+)
+</code></pre>
+<p>将逻辑元素 <code>(i, j)</code>（$0 \le i < 8,\; 0 \le j < 64$）分解为 16B 向量组号 $q$ 与组内偏移 $r$：</p>
+<pre><code class="hljs language-text">m = 64 * i + j
+</code></pre>
+<pre><code class="hljs language-text">q = floor(j / 8)
+r = j mod 8
+</code></pre>
+<p>此时 $m$ 的 9 个比特恰好是三段 3-bit 拼接：$m = (i)_2 \,\|\, (q)_2 \,\|\, (r)_2 = 64i + 8q + r$：</p>
+<ol>
+<li><code>low = m &amp; 7 = r</code>（保留低 3 位）。</li>
+<li><code>x = m &gt;&gt; 3 = 8 * i + q</code>（高 3 位是 $i$，低 3 位是 $q$）。</li>
+<li><code>(x &gt;&gt; 3) &amp; 7 = i</code>，因此 <code>x2 = x ^ i = 8 * i + (q ^ i)</code>（高 3 位 $i$ 不变，低 3 位变为 $q \oplus i$）。</li>
+<li>拼回低 3 位得到最终物理元素地址：</li>
+</ol>
+<pre><code class="hljs language-text">addr = 64 * i + 8 * (q xor i) + r
+</code></pre>
+<p>现在检验列访问（固定任意列 $j$，即固定 $q, r$，让行号 $i$ 从 0 变到 7）。当 $j = 0$ 时，$q = 0, r = 0$，则 $0 \oplus i = i$，代入得：</p>
+<pre><code class="hljs language-text">addr = 72 * i
+</code></pre>
+<p>计算 <code>float16</code> 对应的共享内存 Bank（每 2 个元素 = 1 个 4B Bank Word）：</p>
+<pre><code class="hljs language-text">bank = floor(addr / 2) mod 32
+</code></pre>
+<p>于是 8 行精确映射到：</p>
+<pre><code class="hljs language-text">i = 0: bank 0
+i = 1: bank 4
+i = 2: bank 8
+i = 3: bank 12
+i = 4: bank 16
+i = 5: bank 20
+i = 6: bank 24
+i = 7: bank 28
+</code></pre>
+<p><strong>更一般的任意列 $j$ 证明</strong>：</p>
+<p>\[
+\text{bank}(i, j) = \left(32i + 4(q \oplus i) + \left\lfloor \frac{r}{2} \right\rfloor\right) \bmod 32 = \left(4(q \oplus i) + \left\lfloor \frac{r}{2} \right\rfloor\right) \bmod 32
+\]</p>
+<p>因为对于任意固定 $q \in \{0,\dots,7\}$，映射 $i \mapsto q \oplus i$ 是 $\{0,\dots,7\}$ 上的<strong>双射（bijection）</strong>，所以无论访问哪一列 $j$，这 8 行永远均匀命中间隔为 4 的 8 个不同 Bank！</p>
+<p>对比无 Swizzle 时的 <code>bank = floor(64 * i / 2) mod 32 = 0</code>（8 行全部冲突在 Bank 0），Swizzle 在完全不改变逻辑 Tile 内容的前提下彻底消除了该列访问的 Bank 冲突。</p>
+<blockquote>
+<p>工程提示：上述推导仅证明此处 <code>float16</code> 列访问被分散到 8 个 Bank。真实 Kernel 中的其他访存模式是否无冲突，仍取决于数据类型、访存位宽及具体硬件指令的访问形状；实际编写 Kernel 时通常由数据类型与描述符模式选定 Swizzle 配置，并确保 <strong>TIRx 布局、TMA 描述符与 MMA 描述符三者严格一致</strong>。</p>
+</blockquote>
+<h3 id="65-常见数据类型与-tma-swizzle-模式参数速查表">6.5 常见数据类型与 TMA Swizzle 模式参数速查表</h3>
+<p>按 16 字节向量组（$16\text{B} = 2^M \times \text{sizeof}(T)$）与标准 TMA 模式（32B / 64B / 128B）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>数据类型</th>
+<th>元素字节数</th>
+<th><code>per_element</code> ($M$)</th>
+<th>32B Swizzle $(M, B, S)$</th>
+<th>64B Swizzle $(M, B, S)$</th>
+<th>128B Swizzle $(M, B, S)$</th>
+<th>128B 原子块形状（行×列元素）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fp8</code> / <code>int8</code></td>
+<td>1B</td>
+<td>4（16 元素/16B）</td>
+<td><code>(4, 1, 3)</code></td>
+<td><code>(4, 2, 3)</code></td>
+<td><code>(4, 3, 3)</code></td>
+<td><code>(8, 128)</code></td>
+</tr>
+<tr>
+<td><code>fp16</code> / <code>bf16</code></td>
+<td>2B</td>
+<td>3（8 元素/16B）</td>
+<td><code>(3, 1, 3)</code></td>
+<td><code>(3, 2, 3)</code></td>
+<td><code>(3, 3, 3)</code></td>
+<td><code>(8, 64)</code></td>
+</tr>
+<tr>
+<td><code>fp32</code> / <code>int32</code></td>
+<td>4B</td>
+<td>2（4 元素/16B）</td>
+<td><code>(2, 1, 3)</code></td>
+<td><code>(2, 2, 3)</code></td>
+<td><code>(2, 3, 3)</code></td>
+<td><code>(8, 32)</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><em>(注：32B / 64B / 128B 的经典 TMA Swizzle 原子块均为 8 行高；按 16B 块计每行有 $2^B$ 个块，当使用标准 128B 跨度或子块排布时 $S$ 取对应行步长对数，始终满足 $S \ge B$。)</em></p>
+<h3 id="66-编译期-swizzle-代码生成swizzle-codegen-mechanics">6.6 编译期 Swizzle 代码生成（Swizzle Codegen Mechanics）</h3>
+<p>当 <code>ComposeLayout</code> 绑定到 TIRx 的共享内存 Buffer 后，编译器在 Lowering 阶段会针对两类完全不同的消费者生成截然不同的底层代码：</p>
+<pre><code class="hljs language-text">                  ComposeLayout(M, B, S, tile_layout)
+                                  │
+             ┌────────────────────┴────────────────────┐
+             ▼                                         ▼
+  【路径 A：硬件原生异步指令】                【路径 B：显式线程访存指令】
+  TMA (cp.async.bulk.tensor)                ld.shared / st.shared / ldmatrix
+  Blackwell UMMA (tcgen05.mma)              Epilogue SMEM 回写/读取
+             │                                         │
+             ▼                                         ▼
+  1. 静态验证 (M,B,S) 与 TMA/UMMA           1. 逻辑坐标 (i, j) 降级为仿射偏移 m
+     描述符枚举值（SWIZZLE_32B/64B/128B）   2. 插入位运算：
+     及 LBO/SBO 完全一致                       shr -&gt; and -&gt; xor -&gt; shl -&gt; or
+  2. 热路径发射【0 条额外 ALU 指令】，      3. 循环不变量外提（LICM）：
+     XOR 置换完全由硬件地址单元实时完成        外层行掩码 ((i &amp; mask) &lt;&lt; M) 外提，
+                                               内层每次访问仅耗 1 条 xor.b32 / LOP3！
+</code></pre>
+<ol>
+<li><strong>硬件原生路径（零指令开销）</strong>：
+TMA 在从 GMEM 搬运分块写入 SMEM 时，硬件地址生成器直接按照 Tensor Map 中的 <code>SWIZZLE_128B</code> 模式写入置换后的物理地址；随后 <code>tcgen05.mma</code> 读取 SMEM 时，其 SMEM 描述符同样携带相同的 Swizzle 模式与 SBO/LBO。此时 TIRx 编译器把 <code>ComposeLayout</code> 作为<strong>编译期契约（compile-time contract）</strong>来校验生产者与消费者布局的一致性，生成代码时<strong>无需发射任何软件位运算指令</strong>。</li>
+<li><strong>显式线程访问路径（代数化简与循环外提）</strong>：
+当 Warp 线程在 Epilogue 或非 TMA 路径中直接读写带 Swizzle 的共享内存时，编译器会自动改写该 Buffer 的下标表达式。直接翻译原公式看似需要 5 条指令（<code>&gt;&gt;</code>, <code>&amp;</code>, <code>&gt;&gt;</code>, <code>^</code>, <code>&lt;&lt;</code>, <code>|</code>），但编译器在 Lowering 时会利用<strong>线性项正交性</strong>做强力优化：
+<ul>
+<li>对于上面的 <code>(8, 64)</code> <code>float16</code> 128B Swizzle，由于 <code>m</code> 的 <code>[M+S+B-1 : M+S]</code> 域仅取决于外层行循环变量 <code>i</code>，编译器会将 <code>row_xor = (i &amp; 7) &lt;&lt; 3</code> 提到内层列循环之外；</li>
+<li>原本的 <code>addr = (64 * i) | ((q ^ i) &lt;&lt; 3) | r</code> 化简为 <strong><code>(base_row_addr + col_offset) ^ row_xor</code></strong>，在 PTX 层面只需一条 <code>xor.b32</code>，在 SASS 层面甚至常与基址计算融合进一条 <code>LOP3.LUT</code> 指令！</li>
+</ul>
+</li>
+<li><strong><code>swizzle_inner=True</code> 与 <code>False</code> 的方向性</strong>：
+常规模式（<code>swizzle_inner=True</code>）把高位源域 XOR 到低位目标域，保持高层索引（如行号 <code>i</code>）的单调分区不变、只重排行内 16B 块顺序；而 <code>swizzle_inner=False</code> 将异或方向镜像反转，用于需要对称置换或构造特定转置访问拓扑的场景。</li>
+</ol>
+<hr>
+<h2 id="七深度推导与自测思考题">七、深度推导与自测思考题</h2>
+<details class="problem-details"><summary>思考题 1：为什么合法 Swizzle 必须满足 S &gt;= B？如果 S &lt; B 会破坏什么性质？</summary><div class="details-body"><p><strong>核心结论</strong>：当且仅当 $S \ge B$ 时，XOR 变换 $\sigma_{M,B,S}$ 既是<strong>双射（Bijection，无地址碰撞）</strong>，又是<strong>自反的（Involution，即 $\sigma(\sigma(m)) = m$，正变换与逆变换完全相同）</strong>。</p>
+<p><strong>严格位级证明</strong>：
+忽略原样保留的低 $M$ 位，令 $x = m \gg M$，将 $x$ 的第 $t$ 位记作 $x[t] \in \{0, 1\}$。变换规则为：
+\[
+x'[t] = \begin{cases}
+x[t] \oplus x[t + S], & 0 \le t < B \\
+x[t], & t \ge B
+\end{cases}
+\]</p>
+<ul>
+<li>
+<p><strong>情形 1（$S \ge B$）</strong>：所有参与异或的源比特位索引 $t + S$ 都满足 $t + S \ge S \ge B$，因此这些高位比特在变换中<strong>完全保持不变</strong>：$x'[t + S] = x[t + S]$。
+对 $x'$ 再施加一次完全相同的变换：
+\[
+  x''[t] = x'[t] \oplus x'[t + S] = (x[t] \oplus x[t + S]) \oplus x[t + S] = x[t] \quad (0 \le t < B)
+  \]
+故 $\sigma(\sigma(m)) = m$。由于存在逆映射且逆映射就是自身，$\sigma$ 必为双射——绝不会有两个不同逻辑元素被映射到同一个物理地址！</p>
+</li>
+<li>
+<p><strong>情形 2（$S < B$）</strong>：源比特域 $[S, S+B)$ 与目标比特域 $[0, B)$ 发生重叠！例如取 $B = 2, S = 1$：</p>
+<ul>
+<li>$x'[0] = x[0] \oplus x[1]$</li>
+<li>$x'[1] = x[1] \oplus x[2]$</li>
+<li>$x'[2] = x[2]$
+此时虽然碰巧仍可逆（上三角矩阵），但<strong>不再是自反变换</strong>：再做一次变换得 $x''[0] = x'[0] \oplus x'[1] = x[0] \oplus x[2] \neq x[0]$！这会破坏硬件 TMA / UMMA 地址生成器依赖的“读写同一套对称 XOR 电路”设计，且在循环地址折叠中无法用单次异或还原逻辑地址。因此 TIRx 与 CuTe 均强制要求 $S \ge B$。</li>
+</ul>
+</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>思考题 2：对复合 TileLayout 计算元素 (3, 11) 的完整物理坐标集合 L(3, 11)</summary><div class="details-body"><p><strong>题目</strong>：沿用本章布局</p>
+<pre><code class="hljs language-python">layout = TileLayout(
+    S[(<span class="hljs-number">8</span>, <span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">2</span>) : (<span class="hljs-number">4</span>@laneid, <span class="hljs-number">1</span>@warpid, <span class="hljs-number">1</span>@laneid, <span class="hljs-number">1</span>)]
+    + R[<span class="hljs-number">2</span> : <span class="hljs-number">4</span>@warpid]
+    + <span class="hljs-number">5</span>@warpid
+)
+</code></pre>
+<p>在输入形状 <code>shape=[8, 16]</code> 下，求：</p>
+<ol>
+<li><code>layout.apply(3, 11, shape=[8, 16])</code> 的返回值；</li>
+<li>该元素在 GPU 硬件上的完整物理坐标集合 $\mathcal{L}(3, 11)$。</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li><strong>步骤 1 — 行优先展平</strong>：
+\[\text{flat} = 3 \times 16 + 11 = 59\]</li>
+<li><strong>步骤 2 — 按 <code>(8, 2, 4, 2)</code> 拆分</strong>（后缀乘积 <code>16, 8, 2, 1</code>）：
+<ul>
+<li>$c_0 = \lfloor 59 / 16 \rfloor \bmod 8 = 3$（余 $11$）</li>
+<li>$c_1 = \lfloor 11 / 8 \rfloor \bmod 2 = 1$（余 $3$）</li>
+<li>$c_2 = \lfloor 3 / 2 \rfloor \bmod 4 = 1$（余 $1$）</li>
+<li>$c_3 = 1 \bmod 2 = 1$
+拆分结果为 <code>(c0, c1, c2, c3) = (3, 1, 1, 1)</code>。</li>
+</ul>
+</li>
+<li><strong>步骤 3 — 按轴累加 + 固定偏移 <code>5@warpid</code></strong>：
+<ul>
+<li><code>laneid</code> $= 3 \times 4 + 1 \times 1 = 13$</li>
+<li><code>warpid</code> $= 1 \times 1 + 5 = 6$</li>
+<li><code>m</code> $= 1 \times 1 = 1$
+因此，<code>layout.apply(3, 11, shape=[8, 16])</code> 返回 <code>{&quot;laneid&quot;: 13, &quot;warpid&quot;: 6, &quot;m&quot;: 1}</code>（可用闭式公式复核：<code>laneid = 4*3 + (floor(11/2) mod 4) = 12 + (5 mod 4) = 13</code>，<code>warpid = floor(11/8) + 5 = 6</code>，<code>m = 11 mod 2 = 1</code>，完全吻合！）。</li>
+</ul>
+</li>
+<li><strong>叠加 Replica <code>R[2 : 4@warpid]</code></strong>：
+$\mathcal{R} = \{0@\text{warpid},\; 4@\text{warpid}\}$，因此完整物理坐标集合为：
+\[
+   \mathcal{L}(3, 11) = \Bigl\{\, \{\text{laneid}: 13,\; \text{warpid}: 6,\; m: 1\},\;\; \{\text{laneid}: 13,\; \text{warpid}: 10,\; m: 1\} \,\Bigr\}
+   \]
+即 <strong>Warp 6 的 Lane 13</strong> 与 <strong>Warp 10 的 Lane 13</strong> 各自在局部寄存器槽位 <code>m = 1</code> 中持有同一逻辑元素 <code>(3, 11)</code>。</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：为 float8_e4m3 的 (8, 128) 共享内存 Tile 推导 128B Swizzle 参数并验算 Bank 分布</summary><div class="details-body"><p><strong>题目</strong>：假设有一个行优先的 <code>(8, 128)</code> <code>float8_e4m3</code>（1 字节/元素）共享内存分块 <code>tile = TileLayout(S[(8, 128) : (128@m, 1@m)])</code>，应用 128B Swizzle。</p>
+<ol>
+<li>推导 <code>ComposeLayout</code> 的 <code>(per_element, swizzle_len, atom_len)</code> = <code>(M, B, S)</code>；</li>
+<li>写出物理元素地址 <code>addr(i, j)</code> 的显式公式；</li>
+<li>计算列 <code>j = 0</code> 跨 8 行（$i = 0 \dots 7$）命中的 Shared Memory Bank 序列。</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li><strong>参数推导</strong>：
+<ul>
+<li>每个 <code>float8_e4m3</code> 占 1 字节，一个 16 字节向量组包含 $16 / 1 = 16$ 个连续元素，故保留低位比特数：
+\[M = \log_2(16) = 4\]</li>
+<li>一行宽 128 个元素 = 128 字节，共含 $128 / 16 = 8 = 2^3$ 个 16B 向量组，故异或域宽度 $B = 3$；</li>
+<li>相邻两行在右移 $M=4$ 位后相隔 $128 / 16 = 8 = 2^3$ 个向量组，故移位距离 $S = 3$（满足 $S \ge B$）。</li>
+<li>因此配置为 <code>ComposeLayout(per_element=4, swizzle_len=3, atom_len=3, tile_layout=tile)</code>。</li>
+</ul>
+</li>
+<li><strong>显式物理地址</strong>：
+令 $q = \lfloor j / 16 \rfloor \in [0, 8)$，$r = j \bmod 16 \in [0, 16)$，则 $m = 128i + 16q + r$：
+<ul>
+<li><code>low = r</code></li>
+<li><code>x = m &gt;&gt; 4 = 8 * i + q</code></li>
+<li><code>x2 = x ^ ((x &gt;&gt; 3) &amp; 7) = 8 * i + (q ^ i)</code></li>
+<li>恢复低 4 位得：
+\[\text{addr}(i, j) = 128 i + 16 (q \oplus i) + r\]</li>
+</ul>
+</li>
+<li><strong>列 <code>j = 0</code> 的 Bank 分布</strong>：
+当 $j = 0$ 时，$q = 0, r = 0$，于是 $\text{addr}(i, 0) = 144 i$（字节地址亦为 $144 i$）。
+共享内存每 4 字节对应 1 个 Bank（共 32 个 Bank）：
+\[\text{bank}(i) = \left\lfloor \frac{144 i}{4} \right\rfloor \bmod 32 = (36 i) \bmod 32 = (4 i) \bmod 32\]
+随着 $i = 0, 1, 2, 3, 4, 5, 6, 7$，命中 Bank 依次为 <strong><code>0, 4, 8, 12, 16, 20, 24, 28</code></strong>——与 <code>float16</code> 的 128B Swizzle 在物理字节层级上呈现完全一致的 8-Bank 均匀分散效果！</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="八工程实践选型清单">八、工程实践选型清单</h2>
+<ul>
+<li><strong>标准 <code>tcgen05</code> TMEM 累加器</strong>：优先调用 <code>tmem_datapath_layout(datapath, rows, cols)</code>，不要手工硬编码行映射。</li>
+<li><strong>自定义寄存器分片 / TMEM 多级缓冲 / 缩放因子布局</strong>：使用 <code>TileLayout(S[...] + R[...] + offset)</code>；切记 <code>apply()</code> 仅返回基础坐标 $D(x) + O$，副本永远保存在 <code>layout.replica</code> 中。</li>
+<li><strong>共享内存 Bank 冲突消除</strong>：使用 <code>ComposeLayout(per_element, swizzle_len, atom_len, tile_layout)</code> 包裹仅输出默认轴 <code>m</code> 的线性 <code>TileLayout</code>，并严格保持 TIRx 布局、TMA 描述符与 MMA 描述符三者的 Swizzle 模式完全同步。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../intro-tirx/"><span class="pager-dir">← 上一章 (Ch 10)</span><span class="pager-title">TIRx 编程模型入门</span></a>
+        <a class="pager-card next" href="../gemm-basics/"><span class="pager-dir">下一章 (Ch 12) →</span><span class="pager-title">GEMM I：分块与 Tensor Core</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一将物理布局绑定到-tirx-buffer">一、将物理布局绑定到 TIRx Buffer</a></li><li class="toc-h3"><a href="#两个最容易踩坑的语义细节">两个最容易踩坑的语义细节</a></li><li class="toc-h2"><a href="#二tilelayout-仿射模型与具名硬件轴体系">二、TileLayout 仿射模型与具名硬件轴体系</a></li><li class="toc-h3"><a href="#21-三段式语法与集合值定义">2.1 三段式语法与集合值定义</a></li><li class="toc-h3"><a href="#22-具名轴named-axes硬件坐标全景">2.2 具名轴（Named Axes）硬件坐标全景</a></li><li class="toc-h2"><a href="#三正向映射-apply-的算术推导与位域解剖">三、正向映射 apply() 的算术推导与位域解剖</a></li><li class="toc-h3"><a href="#31-完整三步求值公式">3.1 完整三步求值公式</a></li><li class="toc-h3"><a href="#32-完整数值追踪与二进制位路由图">3.2 完整数值追踪与二进制位路由图</a></li><li class="toc-h2"><a href="#四blackwell-tmem-累加器缩放因子与常用构造器">四、Blackwell TMEM 累加器、缩放因子与常用构造器</a></li><li class="toc-h3"><a href="#41-非-2-的幂多级-tmem-累加器布局">4.1 非 2 的幂多级 TMEM 累加器布局</a></li><li class="toc-h3"><a href="#42-缩放因子scale-factor副本布局与-8-bit-字节打包">4.2 缩放因子（Scale-Factor）副本布局与 8-bit 字节打包</a></li><li class="toc-h3"><a href="#43-内置构造器与显式寄存器视图">4.3 内置构造器与显式寄存器视图</a></li><li class="toc-h2"><a href="#五深度扩展layout-组合补集与切片代数">五、深度扩展：Layout 组合、补集与切片代数</a></li><li class="toc-h3"><a href="#51-布局组合compositiona-circ-b">5.1 布局组合（Composition：$A \circ B$）</a></li><li class="toc-h3"><a href="#52-布局补集complementoperatornamecompa-n">5.2 布局补集（Complement：$\operatorname{comp}(A, N)$）</a></li><li class="toc-h3"><a href="#53-分块与切片tiling-amp-slicing">5.3 分块与切片（Tiling &amp;amp; Slicing）</a></li><li class="toc-h3"><a href="#54-四大布局代数操作速查表">5.4 四大布局代数操作速查表</a></li><li class="toc-h2"><a href="#六composelayout-与共享内存-xor-swizzle-深度剖析">六、ComposeLayout 与共享内存 XOR Swizzle 深度剖析</a></li><li class="toc-h3"><a href="#61-交互实验室亲手验证-32b-64b-128b-swizzle-bank-消除">6.1 交互实验室：亲手验证 32B / 64B / 128B Swizzle Bank 消除</a></li><li class="toc-h3"><a href="#62-为什么行优先共享内存会产生-8-way-bank-冲突">6.2 为什么行优先共享内存会产生 8-way Bank 冲突</a></li><li class="toc-h3"><a href="#63-composelayout-与位级-xor-变换公式">6.3 ComposeLayout 与位级 XOR 变换公式</a></li><li class="toc-h3"><a href="#64-128b-swizzle-在-8-64-float16-tile-上的完整推导">6.4 128B Swizzle 在 (8, 64) float16 Tile 上的完整推导</a></li><li class="toc-h3"><a href="#65-常见数据类型与-tma-swizzle-模式参数速查表">6.5 常见数据类型与 TMA Swizzle 模式参数速查表</a></li><li class="toc-h3"><a href="#66-编译期-swizzle-代码生成swizzle-codegen-mechanics">6.6 编译期 Swizzle 代码生成（Swizzle Codegen Mechanics）</a></li><li class="toc-h2"><a href="#七深度推导与自测思考题">七、深度推导与自测思考题</a></li><li class="toc-h2"><a href="#八工程实践选型清单">八、工程实践选型清单</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

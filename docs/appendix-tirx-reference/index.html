@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>附录 C：TIRx CUDA 语言参考手册（类型、Buffer、控制流与同步） · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="数据类型、多级存储 Buffer、循环控制流、线程同步原语与解析器工具" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/appendix-tirx-reference/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link active" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">App C · 完整译文版</div>
+        <h1 class="chapter-title">附录 C：TIRx CUDA 语言参考手册（类型、Buffer、控制流与同步）</h1>
+        <p class="chapter-subtitle">数据类型、多级存储 Buffer、循环控制流、线程同步原语与解析器工具</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/appendix-tirx-reference/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本章从 TIRx 快速入门的演练中独立抽离，提供编写 TIRx 设备核函数（device kernel）所需的完整语言特性集合，涵盖解析器工具、数据类型与表达式、缓冲区与内存、控制流以及线程同步。当你需要查询某一特性的精确拼写或语义时，可直接查阅本参考手册。</p>
+<h2 id="数据类型与表达式">数据类型与表达式</h2>
+<p>每一个 TIRx 表达式都携带一个高层的<strong>类型（type）</strong>。标量类型和向量类型同时还包含一个底层的<strong>数据类型（dtype）</strong>。</p>
+<h3 id="表达式数据类型expression-dtypes">表达式数据类型（Expression dtypes）</h3>
+<p>标量或向量 <code>Expr</code> 通过 <code>.ty</code> 暴露其 <code>PrimType</code>，并通过 <code>.ty.dtype</code> 暴露其元素数据类型——包括 <code>float32</code>、<code>float16</code>、<code>bfloat16</code>、<code>int32</code>、<code>uint8</code>、<code>bool</code>、低精度类型 <code>float8_e4m3fn</code> / <code>float4_e2m1fn</code> 等，以及向量形式（例如 <code>float32x4</code>）。（指针表达式则具有 <code>PtrType</code>。）每种数据类型都会打印为与之对应的 CUDA 类型。下面的示例展示了跨多种数据类型分配局部（local）与共享（shared）缓冲区，以及执行向量化的 <code>float32x4</code> 加载/存储：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@T.function</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">dtypes</span>(<span class="hljs-params">A: T.Tensor(<span class="hljs-params">(<span class="hljs-params"><span class="hljs-number">256</span>,</span>), <span class="hljs-string">&quot;float32&quot;</span></span>), O: T.Tensor(<span class="hljs-params">(<span class="hljs-params"><span class="hljs-number">256</span>,</span>), <span class="hljs-string">&quot;float32&quot;</span></span>)</span>):
+    T.device_entry(launch=T.cuda.LaunchConfig(grid=[<span class="hljs-number">1</span>], block=[<span class="hljs-number">64</span>])); bx = T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>); tx = T.cuda.thread_idx(<span class="hljs-string">&quot;x&quot;</span>)
+    f16  = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;float16&quot;</span>)        <span class="hljs-comment"># register scalars ...</span>
+    bf16 = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;bfloat16&quot;</span>)
+    i32  = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;int32&quot;</span>)
+    u8   = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint8&quot;</span>)
+    b1   = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;bool&quot;</span>)
+    sm   = T.alloc_shared((<span class="hljs-number">64</span>,), <span class="hljs-string">&quot;float16&quot;</span>)      <span class="hljs-comment"># ... and a shared tile</span>
+    v    = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;float32x4&quot;</span>)      <span class="hljs-comment"># a vector-dtype register (float4)</span>
+    A4 = T.decl_tensor(A.data, ty_args=[T.Tensor((<span class="hljs-number">64</span>,), <span class="hljs-string">&quot;float32x4&quot;</span>)])
+    O4 = T.decl_tensor(O.data, ty_args=[T.Tensor((<span class="hljs-number">64</span>,), <span class="hljs-string">&quot;float32x4&quot;</span>)])
+    v[<span class="hljs-number">0</span>] = A4[tx]                               <span class="hljs-comment"># vectorized load</span>
+    O4[tx] = v[<span class="hljs-number">0</span>]                               <span class="hljs-comment"># vectorized store</span>
+    <span class="hljs-comment"># ... (use f16/bf16/i32/u8/b1/sm) ...</span>
+</code></pre>
+<p>上述代码降级（lower）为如下生成的 CUDA 代码（略去样板部分）：</p>
+<pre><code class="hljs language-c++">half          f16_ptr[<span class="hljs-number">1</span>];               <span class="hljs-comment">// float16</span>
+nv_bfloat16   bf16_ptr[<span class="hljs-number">1</span>];              <span class="hljs-comment">// bfloat16</span>
+<span class="hljs-type">int</span>           i32_ptr[<span class="hljs-number">1</span>];               <span class="hljs-comment">// int32</span>
+uchar         u8_ptr[<span class="hljs-number">1</span>];                <span class="hljs-comment">// uint8</span>
+<span class="hljs-type">bool</span>          b1_ptr[<span class="hljs-number">1</span>];                <span class="hljs-comment">// bool</span>
+<span class="hljs-function">__shared__ <span class="hljs-title">alignas</span><span class="hljs-params">(<span class="hljs-number">64</span>)</span> half sm_ptr[64]</span>; <span class="hljs-comment">// shared float16</span>
+float4        v_ptr[<span class="hljs-number">1</span>];                 <span class="hljs-comment">// float32x4  (vector)</span>
+v_ptr[<span class="hljs-number">0</span>]                  = *(float4*)(A_ptr + tx * <span class="hljs-number">4</span>);   <span class="hljs-comment">// vectorized load</span>
+*(float4*)(O_ptr + tx * <span class="hljs-number">4</span>) = v_ptr[<span class="hljs-number">0</span>];                   <span class="hljs-comment">// vectorized store</span>
+</code></pre>
+<p>缓冲区自身的 dtype 可以直接是<strong>向量类型</strong>：<code>T.alloc_local((1,), &quot;float32x4&quot;)</code> 会直接声明一个 <code>float4</code> 寄存器（以 <code>v[0]</code> 索引），而 <code>float32x4</code> 张量视图则以单次 16 字节访存完成搬运。向量 dtype 同样可用于普通张量和标量。</p>
+<p>由此得到的 dtype → CUDA 类型映射如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">dtype → CUDA</th>
+<th style="text-align:left">dtype → CUDA</th>
+<th style="text-align:left">dtype → CUDA</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>float32</code> → <code>float</code></td>
+<td style="text-align:left"><code>float16</code> → <code>half</code></td>
+<td style="text-align:left"><code>bfloat16</code> → <code>nv_bfloat16</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>int32</code> → <code>int</code></td>
+<td style="text-align:left"><code>uint8</code> → <code>uchar</code></td>
+<td style="text-align:left"><code>bool</code> → <code>bool</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>float32x4</code> → <code>float4</code></td>
+<td style="text-align:left"><code>PtrType</code> → <code>T*</code></td>
+<td style="text-align:left">（向量 dtype → CUDA 向量类型）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="dtype-与-type-的区别"><code>dtype</code> 与 <code>type</code> 的区别</h3>
+<p><code>dtype</code> 是<em>底层</em>概念——它说明“比特表示是什么”。而表达式的 <code>.ty</code> 是其高层的<strong>类型（type）</strong>：对于标量或向量是 <code>PrimType(dtype)</code>，对于指针则是 <code>PtrType(PrimType(dtype), scope)</code>。大多数表达式具有 <code>PrimType</code>；两者的区分主要在<strong>指针</strong>场景下至关重要。</p>
+<h3 id="指针handle">指针（<code>handle</code>）</h3>
+<p>缓冲区值是一个类型为 <code>TensorType</code> 的 <code>Var</code>。它的 <code>data</code> 属性投射出一个<strong>不可变</strong>的、指针类型的 <code>Expr</code>；该投射本身不必是一个 <code>Var</code>。这一设计决定了获取和复用指针的方式：</p>
+<ul>
+<li><code>T.alloc_tensor(ty_args=[T.Tensor(...)])</code> 分配存储空间，<strong>同时</strong>定义其 <code>data</code> 指针。</li>
+<li><code>T.decl_tensor(ptr, ty_args=[T.Tensor(...)])</code> 在已有兼容指针表达式 <code>ptr</code> 之上声明一个缓冲区。</li>
+<li>若要用一个指针<strong>表达式</strong>来支撑缓冲区——例如用 <code>T.ptx.mapa.u64</code>（PTX <code>mapa</code> 指令）获取集群（cluster）中另一个 CTA 的共享内存地址——需要先将 <code>mapa.u64</code> 返回的原始 <code>uint64</code> 地址转换为带有目标元素类型和存储作用域的指针。转换后的带类型指针表达式可直接传给 <code>T.decl_tensor</code>；若先将其赋给一个未加类型注解的名称，则会创建一个不可变的 <code>Bind</code>：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> tvm_tirx.ir <span class="hljs-keyword">import</span> PtrType
+
+mapped = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>)
+T.ptx.mapa.u64(mapped[<span class="hljs-number">0</span>], mbar.ptr_to([<span class="hljs-number">0</span>]), T.uint32(<span class="hljs-number">0</span>))
+ptr = T.reinterpret(mapped[<span class="hljs-number">0</span>], ty=PtrType(<span class="hljs-string">&quot;uint64&quot;</span>, <span class="hljs-string">&quot;shared&quot;</span>))
+remote_mbar = T.decl_tensor(ptr, ty_args=[T.Tensor(
+    (<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>, scope=<span class="hljs-string">&quot;shared&quot;</span>, layout=<span class="hljs-string">&quot;default&quot;</span>)])
+</code></pre>
+<p>指针绑定不能重新赋值；若需表示不同的指针值，请使用新的名称。</p>
+<hr>
+<h2 id="缓冲区与内存">缓冲区与内存</h2>
+<p>核函数参数使用 <code>T.Tensor</code> 注解；函数体内的暂存（scratch）缓冲区则通过下面两种声明 API 之一创建。使用 <code>A[i, j]</code> 索引缓冲区，使用 <code>A[m0:m0+BM, 0:BK]</code> 对其切片（得到一个 <code>TensorRegion</code>），并通过 <code>A.ptr_to([i, j])</code> 获取元素指针或通过 <code>A.data</code> 获取原始数据指针。</p>
+<h3 id="声明缓冲区">声明缓冲区</h3>
+<p>创建张量有两个基础 API：</p>
+<ul>
+<li><code>T.alloc_tensor(ty_args=[T.Tensor(shape, dtype, scope=..., layout=...)])</code> <strong>分配新的存储空间</strong>并返回一个类型为 <code>TensorType</code> 的张量值。<code>T.alloc_shared</code> / <code>T.alloc_local</code> 是其分配简写形式。</li>
+<li><code>T.decl_tensor(data, ty_args=[T.Tensor(...)])</code> 在已有带类型指针之上<strong>声明一个视图</strong>而不分配存储空间。对于张量内存（tensor memory），请配合列地址使用 <code>T.cuda.decl_tmem</code>，详见下文。</li>
+</ul>
+<p>缓冲区的 <code>data</code> 属性是一个不可变的带类型指针 <code>Expr</code>，它不必是 <code>Var</code>。<code>T.decl_tensor</code> 可以直接接受兼容的指针表达式——参见上文“数据类型与表达式”一节。</p>
+<p>两种声明方式共享同一套描述符，最核心的参数如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">参数</th>
+<th style="text-align:left">含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>dtype</code></td>
+<td style="text-align:left">元素类型——<code>&quot;float32&quot;</code>、<code>&quot;float16&quot;</code>、<code>&quot;float4_e2m1fn&quot;</code> 等</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>shape</code></td>
+<td style="text-align:left">逻辑形状（各维度长度组成的元组）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>layout</code></td>
+<td style="text-align:left">物理映射（<code>TileLayout</code>）；<code>&quot;default&quot;</code> 表示稠密行主序（dense row-major）</td>
+</tr>
+<tr>
+<td style="text-align:left">指针 / TMEM 列地址</td>
+<td style="text-align:left">调用 <code>T.decl_tensor</code> 前可用 <code>T.ptr_byte_offset</code> 对指针做字节偏移；对 <code>T.cuda.decl_tmem</code> 则传入 TMEM 列地址</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>align</code></td>
+<td style="text-align:left">数据指针的对齐字节数</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>scope</code> 参数用于选择内存空间：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">作用域（Scope）</th>
+<th style="text-align:left">简写（Shorthand）</th>
+<th style="text-align:left">对应内存</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>&quot;global&quot;</code></td>
+<td style="text-align:left">（默认）</td>
+<td style="text-align:left">设备全局内存（device global memory）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>&quot;shared&quot;</code></td>
+<td style="text-align:left"><code>T.alloc_shared</code></td>
+<td style="text-align:left">静态共享内存（<code>__shared__</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>&quot;shared.dyn&quot;</code></td>
+<td style="text-align:left">（内存池）</td>
+<td style="text-align:left">动态共享内存（池化管理——见下文）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>&quot;local&quot;</code></td>
+<td style="text-align:left"><code>T.alloc_local</code></td>
+<td style="text-align:left">每线程私有寄存器（per-thread registers）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>&quot;tmem&quot;</code></td>
+<td style="text-align:left">（TMEM 池）</td>
+<td style="text-align:left">Blackwell 张量内存（tensor memory，见下文）</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="hljs language-python">A = T.decl_tensor(A_ptr, ty_args=[T.Tensor((M, K), <span class="hljs-string">&quot;float16&quot;</span>, scope=<span class="hljs-string">&quot;global&quot;</span>, align=<span class="hljs-number">16</span>)])   <span class="hljs-comment"># parameter buffer</span>
+As = T.alloc_shared((BM, BK), <span class="hljs-string">&quot;float16&quot;</span>)                 <span class="hljs-comment"># new shared tile</span>
+acc = T.alloc_local((<span class="hljs-number">4</span>,), <span class="hljs-string">&quot;float32&quot;</span>)                     <span class="hljs-comment"># register accumulator</span>
+view = T.decl_tensor(As.data, ty_args=[T.Tensor((BM, BK), <span class="hljs-string">&quot;float16&quot;</span>, scope=<span class="hljs-string">&quot;shared&quot;</span>, layout=<span class="hljs-string">&quot;default&quot;</span>)])  <span class="hljs-comment"># a view over As</span>
+</code></pre>
+<p><strong>基于指针的缓冲区本质上只是附着在指针上的元数据。</strong> 对于任意非 <code>tmem</code> 缓冲区，声明即“指针 + 布局”，而索引操作会解析为如下地址计算：</p>
+<pre><code class="hljs language-text">addr(buffer[coord]) = buffer.data + elem_offset + layout.apply(*coord, shape=shape)[&quot;m&quot;]
+</code></pre>
+<p>（<code>layout.apply</code> 返回按轴划分的映射，其 <code>&quot;m&quot;</code> 分量即为元素偏移量。）因此，<em>完全相同</em>的逻辑访问会仅仅因为缓冲区元数据的不同，编译出截然不同的地址算术。例如，在 $4 \times 8$ 区域上执行 <code>B[i, j] = A[i, j] + 1</code>，以四种不同方式声明 <code>B</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> tvm_tirx.tirx.layout <span class="hljs-keyword">import</span> TileLayout, S
+<span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.axis <span class="hljs-keyword">import</span> laneid
+
+B = T.decl_tensor(p, ty_args=[T.Tensor((<span class="hljs-number">4</span>, <span class="hljs-number">8</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;global&quot;</span>)])                                       <span class="hljs-comment"># row-major</span>
+B = T.decl_tensor(p, ty_args=[T.Tensor((<span class="hljs-number">4</span>, <span class="hljs-number">8</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;global&quot;</span>, layout=TileLayout(S[(<span class="hljs-number">4</span>, <span class="hljs-number">8</span>):(<span class="hljs-number">1</span>, <span class="hljs-number">4</span>)]))])  <span class="hljs-comment"># column-major</span>
+B = T.decl_tensor(T.ptr_byte_offset(p, (<span class="hljs-number">64</span>) * <span class="hljs-number">4</span>, ty=T.Ptr(<span class="hljs-string">&quot;float32&quot;</span>, <span class="hljs-string">&quot;global&quot;</span>)), ty_args=[T.Tensor((<span class="hljs-number">4</span>, <span class="hljs-number">8</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;global&quot;</span>)])                       <span class="hljs-comment"># shifted view</span>
+B = T.decl_tensor(p, ty_args=[T.Tensor((<span class="hljs-number">4</span>, <span class="hljs-number">8</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;global&quot;</span>, layout=TileLayout(S[(<span class="hljs-number">4</span>, <span class="hljs-number">8</span>):(<span class="hljs-number">16</span>, <span class="hljs-number">1</span>)]))]) <span class="hljs-comment"># row stride 16</span>
+</code></pre>
+<p>每一种声明都会让 <code>B[i, j]</code> 在生成的 CUDA 代码中降级为不同的下标（<code>A[i, j]</code> 的加载始终保持 <code>i*8 + j</code>——变化的只有 <code>B</code> 的元数据）：</p>
+<pre><code class="hljs language-c++">B_ptr[((i * <span class="hljs-number">8</span>) + j)]        = ...;   <span class="hljs-comment">// row-major:        i*8 + j</span>
+B_ptr[((j * <span class="hljs-number">4</span>) + i)]        = ...;   <span class="hljs-comment">// column-major:     j*4 + i</span>
+B_ptr[(((i * <span class="hljs-number">8</span>) + j) + <span class="hljs-number">64</span>)] = ...;   <span class="hljs-comment">// elem_offset=64:   i*8 + j + 64</span>
+B_ptr[((i * <span class="hljs-number">16</span>) + j)]       = ...;   <span class="hljs-comment">// row stride 16:    i*16 + j</span>
+</code></pre>
+<h3 id="共享内存shared-memory">共享内存（Shared memory）</h3>
+<p>共享内存分为两种形式——<strong>静态（static）</strong>（编译期固定大小）与<strong>动态（dynamic）</strong>（启动期确定大小）——外加一个用于管理动态共享内存的内存池辅助类。</p>
+<h4>静态共享内存（Static）</h4>
+<p>最简单的共享缓冲区是<strong>静态</strong>共享内存——即 <code>T.alloc_shared</code>（对应 <code>scope=&quot;shared&quot;</code>），其大小在编译期固定。将数据暂存其中，通过 <code>cta_sync</code> 确保整个线程块都能看到写入结果，然后再将其读回：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@T.function</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">smem_demo</span>(<span class="hljs-params">A: T.Tensor(<span class="hljs-params">(<span class="hljs-params"><span class="hljs-number">128</span>,</span>), <span class="hljs-string">&quot;float32&quot;</span></span>), B: T.Tensor(<span class="hljs-params">(<span class="hljs-params"><span class="hljs-number">128</span>,</span>), <span class="hljs-string">&quot;float32&quot;</span></span>)</span>):
+    T.device_entry(launch=T.cuda.LaunchConfig(grid=[<span class="hljs-number">1</span>], block=[<span class="hljs-number">128</span>]))
+    bx = T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>)
+    tx = T.cuda.thread_idx(<span class="hljs-string">&quot;x&quot;</span>)
+    sm = T.alloc_shared((<span class="hljs-number">128</span>,), <span class="hljs-string">&quot;float32&quot;</span>)   <span class="hljs-comment"># static shared memory</span>
+    sm[tx] = A[tx]
+    T.cuda.cta_sync()
+    B[tx] = sm[tx] * T.float32(<span class="hljs-number">2.0</span>)
+</code></pre>
+<p>它会降级为一个普通的 <code>__shared__</code> 数组（生成的 CUDA 代码，略去样板部分）：</p>
+<pre><code class="hljs language-c++"><span class="hljs-keyword">extern</span> <span class="hljs-string">&quot;C&quot;</span> __global__ <span class="hljs-type">void</span> __launch_bounds__(<span class="hljs-number">128</span>)
+<span class="hljs-built_in">smem_demo_kernel</span>(<span class="hljs-type">float</span>* __restrict__ A_ptr, <span class="hljs-type">float</span>* __restrict__ B_ptr) {
+  <span class="hljs-type">int</span> tx = ((<span class="hljs-type">int</span>)threadIdx.x);
+  <span class="hljs-function">__shared__ <span class="hljs-title">alignas</span><span class="hljs-params">(<span class="hljs-number">64</span>)</span> <span class="hljs-type">float</span> sm_ptr[128]</span>;      <span class="hljs-comment">// T.alloc_shared</span>
+  sm_ptr[tx] = A_ptr[tx];
+  __syncthreads();                               <span class="hljs-comment">// T.cuda.cta_sync()</span>
+  B_ptr[tx] = sm_ptr[tx] * <span class="hljs-number">2.0f</span>;
+}
+</code></pre>
+<h4>动态共享内存（Dynamic）</h4>
+<p><strong>动态</strong>共享内存（<code>scope=&quot;shared.dyn&quot;</code>）按每次核函数启动确定大小（对应启动参数 <code>sharedMemBytes</code>），而非在编译期固定。一个核函数中<strong>只能有一次</strong>动态共享内存分配——即一块统一的<em>内存区（arena）</em>。因此你只需分配一次，再将各个张量声明（<code>decl</code>）为指向该区域的视图：调用 <code>T.decl_tensor</code> 传入 arena 指针，并用 <code>T.ptr_byte_offset</code> 选择字节偏移：</p>
+<pre><code class="hljs language-python">arena = T.alloc_tensor(ty_args=[T.Tensor((<span class="hljs-number">128</span>,), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>)])   <span class="hljs-comment"># the one arena</span>
+As = T.decl_tensor(arena.data, ty_args=[T.Tensor((<span class="hljs-number">64</span>,), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>)])                 <span class="hljs-comment"># offset 0</span>
+Bs = T.decl_tensor(T.ptr_byte_offset(arena.data, (<span class="hljs-number">64</span>) * <span class="hljs-number">4</span>, ty=T.Ptr(<span class="hljs-string">&quot;float32&quot;</span>, <span class="hljs-string">&quot;shared.dyn&quot;</span>)), ty_args=[T.Tensor((<span class="hljs-number">64</span>,), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>)]) <span class="hljs-comment"># offset 64</span>
+As[tx] = A[tx]
+Bs[tx] = B[tx]
+T.cuda.cta_sync()
+C[tx] = As[tx] + Bs[tx]
+</code></pre>
+<p>两个视图共享同一个 <code>extern __shared__</code> arena（生成的 CUDA 代码，略去样板部分；为清晰起见将 arena 命名为 <code>smem</code>）：</p>
+<pre><code class="hljs language-c++"><span class="hljs-keyword">extern</span> __shared__ __align__(<span class="hljs-number">64</span>) <span class="hljs-type">float</span> smem[];   <span class="hljs-comment">// the one dynamic-shared arena</span>
+smem[tx]      = A_ptr[tx];                       <span class="hljs-comment">// As — view at offset 0</span>
+smem[tx + <span class="hljs-number">64</span>] = B_ptr[tx];                       <span class="hljs-comment">// Bs — view at offset 64</span>
+__syncthreads();
+C_ptr[tx] = smem[tx] + smem[tx + <span class="hljs-number">64</span>];
+</code></pre>
+<p>（在 <code>shared.dyn</code> 作用域中调用两次独立的 <code>alloc_tensor</code> 会报错——<em>每个核函数只允许存在一次动态共享内存分配</em>。）综上，静态共享内存在编译期确定大小（<code>__shared__ T x[N];</code>）；动态共享内存则是这唯一一块启动期定大小的 arena，配合在其内部不同偏移处 <code>decl</code> 出的视图来使用。</p>
+<div class="callout"><p><strong>TVM 如何标注动态共享内存大小。</strong> 上例中 arena 的大小在编译期已知（此处为 <code>128</code> 个 float = <code>512</code> 字节）。在降级阶段，TVM 会向设备核函数的 <code>tirx.kernel_launch_params</code> 追加 <code>&quot;tirx.use_dyn_shared_memory&quot;</code> 标记，而主机端启动器（host launcher）会计算总字节数并将其作为最后一个启动参数传入：</p>
+<pre><code class="hljs language-text"># device kernel attribute:
+&quot;tirx.kernel_launch_params&quot;: [&quot;blockIdx.x&quot;, &quot;threadIdx.x&quot;, &quot;tirx.use_dyn_shared_memory&quot;]
+
+# host-side launch call  (..., gridDim.x, blockDim.x, dyn_shared_bytes):
+T.call_packed(&quot;dyn_kernel&quot;, A.data, B.data, C.data, 1, 64, 512)
+</code></pre>
+<p>在运行时，该 <code>512</code> 会成为 <code>cuLaunchKernelEx</code> 调用中的 <code>config.sharedMemBytes</code>。你无需手动设置它——编译器会自动从 <code>shared.dyn</code> 分配的大小推导得出。</p>
+</div>
+<h4>内存池语法糖（Pool sugar）</h4>
+<p><code>SMEMPool</code> 自动接管了上述 arena 的偏移记账——它通过指针递增分配（bump allocation）计算偏移量，免去手动 <code>decl</code> 视图的繁琐。除了 <code>alloc</code> / <code>commit</code> 之外，它还支持按缓冲区指定 <code>align=</code>、用于自动构造 MMA 兼容 Swizzle 布局的 <code>alloc_tcgen05_mma_AB</code> 辅助方法，以及用于回退游标以复用空间的 <code>move_base_to</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.lang <span class="hljs-keyword">import</span> SMEMPool
+
+pool = SMEMPool()                          <span class="hljs-comment"># bump allocator over shared.dyn</span>
+As = pool.alloc((BM, BK), <span class="hljs-string">&quot;float16&quot;</span>, align=<span class="hljs-number">128</span>)   <span class="hljs-comment"># carve a tile</span>
+Bs = pool.alloc((BK, BN), <span class="hljs-string">&quot;float16&quot;</span>, align=<span class="hljs-number">128</span>)
+Cs = pool.alloc_tcgen05_mma_AB((BM, BN), <span class="hljs-string">&quot;float16&quot;</span>)  <span class="hljs-comment"># MMA-compatible, swizzle inferred</span>
+pool.commit()                                 <span class="hljs-comment"># finalize the pool&#x27;s size</span>
+<span class="hljs-comment"># pool.move_base_to(offset) rewinds the cursor to reuse space</span>
+</code></pre>
+<p>该内存池同样可以预留用于存放 TMEM 分配地址的共享内存槽位。</p>
+<h3 id="寄存器registers">寄存器（Registers）</h3>
+<p>每线程私有暂存空间使用 <code>local</code> 作用域。通过 <code>T.alloc_local(shape, dtype)</code>（即 <code>scope=&quot;local&quot;</code>）进行分配：它为每个线程私有。静态索引的局部数组通常会被标量化（scalarize）进寄存器，而动态索引的数组或在寄存器压力过高时的变量则可能溢出使用局部内存（local memory）。</p>
+<pre><code class="hljs language-python">r = T.alloc_local((<span class="hljs-number">4</span>,), <span class="hljs-string">&quot;float32&quot;</span>)   <span class="hljs-comment"># per-thread register array</span>
+<span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">4</span>):
+    r[k] = A[tx, k]
+<span class="hljs-comment"># ... compute on r[0..3] ...</span>
+</code></pre>
+<pre><code class="hljs language-c++"><span class="hljs-keyword">alignas</span>(<span class="hljs-number">64</span>) <span class="hljs-type">float</span> r_ptr[<span class="hljs-number">4</span>];          <span class="hljs-comment">// per-thread, register-resident</span>
+r_ptr[<span class="hljs-number">0</span>] = A_ptr[tx * <span class="hljs-number">4</span> + <span class="hljs-number">0</span>];
+r_ptr[<span class="hljs-number">1</span>] = A_ptr[tx * <span class="hljs-number">4</span> + <span class="hljs-number">1</span>];
+<span class="hljs-comment">// ...</span>
+</code></pre>
+<div class="callout"><p>这里的 <code>alignas(64)</code> 是缓冲区的<em>默认</em>对齐——缓冲区的 <code>data_alignment</code> 默认值为 <code>runtime::kAllocAlignment</code>（64 字节），CUDA 代码生成器会将其印在每一次分配上，包括每线程的 <code>local</code> 数组（尽管在寄存器上它没有意义）。对于这些驻留在寄存器中的数组，这<strong>不会产生任何性能影响</strong>：所有下标在编译期均可静态解析的线程局部数组会被 <code>nvcc</code>/<code>ptxas</code> 提升到寄存器（聚合体标量替换，Scalar Replacement of Aggregates，简称 SROA），因此它根本不会落入可寻址的局部内存中，对齐属性也就成了空操作。（只有当一个动态索引的数组真正溢出到局部内存时，才会实际受到该过度对齐的影响，但这属于非常规情况。）针对 <code>local</code> 作用域寄存器数组的过度对齐是一个已知的待打磨细节，后续计划改为使用该 dtype 的自然对齐。</p>
+</div>
+<h4>标量（Scalar）</h4>
+<p>标量本质上就是一个<strong>单元素</strong>寄存器数组——严格来说，它并不需要成为一个独立概念。你完全可以分配一个长度为 1 的 <code>local</code> 缓冲区并通过 <code>[0]</code> 来索引：</p>
+<pre><code class="hljs language-python">phase = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;int32&quot;</span>)   <span class="hljs-comment"># 1-element register array</span>
+phase[<span class="hljs-number">0</span>] = <span class="hljs-number">0</span>
+<span class="hljs-keyword">while</span> phase[<span class="hljs-number">0</span>] &lt; <span class="hljs-number">4</span>:
+    acc = acc + A[tx, phase[<span class="hljs-number">0</span>]]
+    phase[<span class="hljs-number">0</span>] += <span class="hljs-number">1</span>
+</code></pre>
+<p>但到处写 <code>phase[0]</code> 非常笨拙，因此<strong>标量</strong>正是为此提供的语法糖——一个你可以直接<strong>按名称</strong>读写的单元素寄存器缓冲区：</p>
+<pre><code class="hljs language-python">phase: T.int32 = <span class="hljs-number">0</span>                 <span class="hljs-comment"># mutable scalar (sugar for the above)</span>
+<span class="hljs-keyword">while</span> phase &lt; <span class="hljs-number">4</span>:
+    acc = acc + A[tx, phase]
+    phase += <span class="hljs-number">1</span>
+
+s = T.local_scalar(<span class="hljs-string">&quot;int32&quot;</span>)        <span class="hljs-comment"># explicit form; assign by name (s = ..., not s[0])</span>
+acc: T.float32 = <span class="hljs-number">0.0</span>               <span class="hljs-comment"># a type-annotated assignment also makes one</span>
+</code></pre>
+<p>这两种写法不只是“相似”——它们解析出来的 TIRx <strong>在结构上完全相同</strong>。该语法糖完全在解析器中消解：<code>phase: T.int32</code> <em>就是</em>那个单元素 <code>local</code> 缓冲区，而 <code>phase</code> / <code>phase += 1</code> <em>就是</em> <code>phase[0]</code> / <code>phase[0] += 1</code>。对这两种写法生成的核函数调用 <code>tvm_tirx.ir.assert_structural_equal</code> 会直接通过。标量访问的是同一个单元素局部张量，只是允许你省略 <code>[0]</code>。（<code>T.local_scalar</code> / <code>T.shared_scalar</code> / <code>T.alloc_scalar</code> 可显式指定作用域。）</p>
+<div class="callout"><p><strong>为什么不直接使用标量类型的 <code>Var</code>？</strong> 在带类型的 TIRx 中，两种形式都有各自的 <code>Var</code> 身份。缓冲区值是一个具有 <code>TensorType</code> 的 <code>Var</code>；存储操作（store）会修改缓冲区的内容，而不会重新绑定该 <code>Var</code>。相反，下文介绍的 <code>T.let</code> 创建的是一个具有单次不可变绑定的标量类型 <code>Var</code>。因此，可变标量必须由一个可被反复存储写入的单元素缓冲区来支撑。</p>
+</div>
+<h4><code>let</code> 绑定</h4>
+<p><code>T.let</code> 绑定是<strong>不可变</strong>的——它对应单个 <code>Bind</code> 节点（一个命名值，而非缓冲区）。适合用于派生常量：</p>
+<pre><code class="hljs language-python">n: T.let = M * K               <span class="hljs-comment"># immutable binding (Bind)</span>
+half: T.let[T.int32] = N // <span class="hljs-number">2</span>  <span class="hljs-comment"># ... with an explicit type</span>
+</code></pre>
+<p>它会降级为一个<strong>普通的标量 C 变量</strong>——而不是缓冲区（没有数组，也没有 <code>[0]</code>）。例如对于 <code>half: T.let = m * 2</code>（其中 <code>m</code> 为运行时值）：</p>
+<pre><code class="hljs language-c++"><span class="hljs-type">int</span> half = m * <span class="hljs-number">2</span>;     <span class="hljs-comment">// the `let` -&gt; a const-like local</span>
+</code></pre>
+<p>由于该值不可变，化简器（simplifier）可以自由地对其进行常量传播与公共子表达式消除（CSE），因此在使用点处你经常会看到直接替换成了 <code>m * 2</code>（或通过公共子表达式临时变量共享），而非对 <code>half</code> 的引用。</p>
+<div class="callout"><p><strong>为什么要专门设置不可变绑定？</strong> 因为该值不会改变，算术分析器（arithmetic analyzer）会在化简 <code>Bind</code> 时在内部调用 <code>arith::Analyzer::Bind</code> 将变量绑定到该表达式，从而使得关于该值的所有已证明性质——常量边界、模集合（modular set，即整除性与对齐性质）、取值范围——能够<strong>传播到每一个使用点</strong>。这些信息将直接服务于下标化简、越界检查消除以及对齐/向量化决策。相比之下，<em>可变</em>标量是一次内存加载（<code>buf[0]</code>）：分析器无法假设它保持不变，因而上述任何性质都无法向下传播。此外，<code>let</code> 是一个纯值——没有内存分配，可自由内联/替换/CSE——而标量则是一个带有 load/store 语义的单元素缓冲区。</p>
+</div>
+<h3 id="张量内存tensor-memory">张量内存（Tensor memory）</h3>
+<p>Blackwell 的<em>张量内存（tensor memory，TMEM）</em>并非普通的暂存作用域：它必须通过 Warp 统一执行的 <code>tcgen05.alloc</code> / <code>tcgen05.dealloc</code> 指令显式预留与释放。每个张量视图使用 <code>T.cuda.decl_tmem(column, ty_args=[T.Tensor(..., scope=&quot;tmem&quot;, layout=...)])</code> 声明。列地址（column address）是必填项；仅靠 <code>T.alloc_tensor</code> 并不会预留 TMEM，也无法工作。与共享内存不同，张量内存不能直接按地址寻址：只能通过 <code>tcgen05</code> 家族的 <code>mma</code> / <code>ld</code> / <code>st</code> / <code>cp</code> 指令进行读写。</p>
+<p>若手动管理，由单个 Warp 发起分配并将列地址写入共享内存槽位，随后在各个列偏移处 <code>decl</code> 出张量视图，最后在结束时由单个 Warp 释放：</p>
+<pre><code class="hljs language-python">addr = T.alloc_shared((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint32&quot;</span>)
+<span class="hljs-keyword">if</span> warp_id == alloc_warp:
+    T.ptx[<span class="hljs-string">f&quot;tcgen05.alloc.cta_group::<span class="hljs-subst">{cta_group}</span>.sync.aligned.shared::cta.b32&quot;</span>](
+        addr.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">512</span>)
+T.cuda.cta_sync()
+acc = T.cuda.decl_tmem(addr[<span class="hljs-number">0</span>], ty_args=[T.Tensor(
+    (CTA_M, <span class="hljs-number">512</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;tmem&quot;</span>, layout=tmem_layout)])
+<span class="hljs-comment"># ... issue and wait for all MMA / TMEM transfers ...</span>
+T.cuda.cta_sync()
+<span class="hljs-keyword">if</span> warp_id == alloc_warp:
+    T.ptx[<span class="hljs-string">f&quot;tcgen05.relinquish_alloc_permit.cta_group::<span class="hljs-subst">{cta_group}</span>.sync.aligned&quot;</span>]()
+    T.ptx[<span class="hljs-string">f&quot;tcgen05.dealloc.cta_group::<span class="hljs-subst">{cta_group}</span>.sync.aligned.b32&quot;</span>](addr[<span class="hljs-number">0</span>], <span class="hljs-number">512</span>)
+</code></pre>
+<p>列偏移量和 <code>tmem_layout</code>（一种 Datapath D/F 布局）由你自己管理；下面的视图操作共享同一块 TMEM 分配。</p>
+<h4>视图（Views）</h4>
+<p>无需重新分配即可将已有的 TMEM 分配切分为多个视图：</p>
+<pre><code class="hljs language-python">acc0 = acc.sub[:, :<span class="hljs-number">128</span>]
+acc1 = acc.sub[:, <span class="hljs-number">128</span>:<span class="hljs-number">256</span>]
+</code></pre>
+<p>完整示例可参见第三部分的 GEMM 核函数章节。</p>
+<h3 id="缓冲区-apibuffer-apis">缓冲区 API（Buffer APIs）</h3>
+<p>张量值携带着指针以及 <code>TensorType</code> 访问契约，因此它的大多数方法都是<em>编译期</em>的形状变换或类型重解释——只改变索引算术或返回指针，本身不会发射任何运行时指令。常用方法如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方法</th>
+<th style="text-align:left">作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>B.data</code></td>
+<td style="text-align:left">带类型的基址指针表达式；打印为 <code>B_ptr</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>B.ptr_to([i, j])</code></td>
+<td style="text-align:left">指向单个元素的带类型指针（<code>address_of</code>）；打印为 <code>&amp;B_ptr[…]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">向量类型的 <code>T.decl_tensor</code> 视图</td>
+<td style="text-align:left">向量化加载/存储；打印为 <code>*(float4*)(B_ptr + …)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>B.view(*shape, layout=…)</code></td>
+<td style="text-align:left">在新形状/布局下重解释同一块存储（零拷贝）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>T.decl_tensor(B.data, ty_args=[T.Tensor(...)])</code></td>
+<td style="text-align:left">获取调用线程对 <code>local</code> 缓冲区的私有寄存器切片</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>B.permute(*dims)</code></td>
+<td style="text-align:left">轴重排视图（转置后的布局）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>指针——<code>ptr_to</code> / <code>data</code>。</strong> <code>ptr_to</code> 用于将元素地址传递给内联原语或内联函数；<code>data</code> 则是基址指针：</p>
+<pre><code class="hljs language-python">B[tx] = T.cuda.func_call(<span class="hljs-string">&quot;ld&quot;</span>, A.ptr_to([tx]), SRC, ty=<span class="hljs-string">&quot;float32&quot;</span>)
+</code></pre>
+<pre><code class="hljs language-c++">B_ptr[tx] = <span class="hljs-built_in">ld</span>(&amp;A_ptr[tx]);          <span class="hljs-comment">// ptr_to([tx]) -&gt; &amp;A_ptr[tx];  A.data -&gt; A_ptr</span>
+</code></pre>
+<p><strong>向量化访问——带类型向量视图。</strong> 将多个元素打包为一次宽位宽搬运（另见上文“数据类型与表达式”）：</p>
+<pre><code class="hljs language-python">A4 = T.decl_tensor(A.data, ty_args=[T.Tensor((N // <span class="hljs-number">4</span>,), <span class="hljs-string">&quot;float32x4&quot;</span>)])
+B4 = T.decl_tensor(B.data, ty_args=[T.Tensor((N // <span class="hljs-number">4</span>,), <span class="hljs-string">&quot;float32x4&quot;</span>)])
+B4[tx] = A4[tx]
+</code></pre>
+<pre><code class="hljs language-c++">*(float4*)(B_ptr + tx * <span class="hljs-number">4</span>) = *(float4*)(A_ptr + tx * <span class="hljs-number">4</span>);
+</code></pre>
+<p><strong>变形 / 重解释——<code>view</code> / <code>permute</code>。</strong> 两者均为纯元数据操作；数据指针保持不变，仅索引算术发生变化。<code>A.view(64, 4)</code> 将 256 个元素的缓冲区视为 <code>64×4</code>；<code>A2.permute(1, 0)</code> 则转置这两个轴：</p>
+<pre><code class="hljs language-python">A2 = A.view(<span class="hljs-number">64</span>, <span class="hljs-number">4</span>);     y = A2[tx, <span class="hljs-number">0</span>] + A2[tx, <span class="hljs-number">3</span>]   <span class="hljs-comment"># A2[tx, j] -&gt; A_ptr[tx*4 + j]</span>
+At = A2.permute(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>);  z = At[i, j]                <span class="hljs-comment"># At[i, j]  -&gt; A_ptr[j*4 + i]</span>
+</code></pre>
+<pre><code class="hljs language-c++">A2_ptr[tx * <span class="hljs-number">4</span>]  <span class="hljs-comment">/* +3 */</span>                 <span class="hljs-comment">// view: row-major 64x4 index</span>
+At_ptr[(j * <span class="hljs-number">4</span>) + i]                       <span class="hljs-comment">// permute: swapped strides</span>
+</code></pre>
+<p><strong>寄存器——显式局部视图。</strong> 线程轴布局会将逻辑元素分布到各个线程上。可以先声明当前线程所拥有的 8 个物理寄存器的稠密视图，再对该视图做变形：</p>
+<pre><code class="hljs language-python">R  = T.alloc_tensor(ty_args=[T.Tensor((<span class="hljs-number">32</span>, <span class="hljs-number">8</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;local&quot;</span>, layout=TileLayout(S[(<span class="hljs-number">32</span>, <span class="hljs-number">8</span>) : (<span class="hljs-number">1</span> @ laneid, <span class="hljs-number">1</span>)]))])
+R_flat = T.decl_tensor(R.data, ty_args=[T.Tensor((<span class="hljs-number">8</span>,), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;local&quot;</span>, layout=<span class="hljs-string">&quot;default&quot;</span>)])
+R_2d = R_flat.view(<span class="hljs-number">2</span>, <span class="hljs-number">4</span>)
+</code></pre>
+<pre><code class="hljs language-c++"><span class="hljs-keyword">alignas</span>(<span class="hljs-number">64</span>) <span class="hljs-type">float</span> R_flat_ptr[<span class="hljs-number">8</span>];         <span class="hljs-comment">// the lane&#x27;s private registers</span>
+</code></pre>
+<hr>
+<h2 id="控制流">控制流</h2>
+<p>TIRx 提供了 <code>if</code>、多种循环形式以及 <code>while</code>。它们各自直接映射到对应的 CUDA 控制流。</p>
+<h3 id="if-条件分支"><code>if</code> 条件分支</h3>
+<p>Python 中的 <code>if</code> / <code>else</code> 会变为 CUDA 中的 <code>if</code> / <code>else</code>。你可以用线程/Lane 比较来守卫计算工作，或使用 <code>T.cuda.elect_sync()</code> 选举单个发射线程：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> tx &lt; <span class="hljs-number">128</span>:
+    A[tx] = A[tx] * T.float32(<span class="hljs-number">2.0</span>)
+<span class="hljs-keyword">else</span>:
+    A[tx] = A[tx] + T.float32(<span class="hljs-number">1.0</span>)
+
+<span class="hljs-keyword">if</span> T.cuda.elect_sync():
+    <span class="hljs-keyword">pass</span>                             <span class="hljs-comment"># one elected lane (e.g. to issue TMA/MMA)</span>
+</code></pre>
+<pre><code class="hljs language-c++"><span class="hljs-keyword">if</span> (((<span class="hljs-type">int</span>)threadIdx.x) &lt; <span class="hljs-number">128</span>) {
+  A_ptr[tx] = A_ptr[tx] * <span class="hljs-number">2.0f</span>;
+} <span class="hljs-keyword">else</span> {
+  A_ptr[tx] = A_ptr[tx] + <span class="hljs-number">1.0f</span>;
+}
+</code></pre>
+<p>如果需要在表达式层级做二选一而不引入显式的 TIRx 控制流分支，可使用 <code>T.if_then_else(cond, a, b)</code>。它会降级为三元条件表达式；最终选用何种机器指令来实现该表达式仍由后端决定：</p>
+<pre><code class="hljs language-c++">O_ptr[tx] = (A_ptr[tx] &gt; <span class="hljs-number">0.0f</span>) ? A_ptr[tx] : <span class="hljs-number">0.0f</span>;
+</code></pre>
+<h3 id="一致控制流与发散控制流uniform-vs-divergent-control-flow">一致控制流与发散控制流（Uniform vs. divergent control flow）</h3>
+<p>对于普通计算任务，像 <code>if tx &lt; 128</code> 这样的每线程守卫完全没有问题；但<strong>集合（collective）</strong>操作必须由它所同步的每一个线程<em>一致地（uniformly）</em>到达。</p>
+<p>例如，<code>T.cuda.cta_sync()</code> 映射到 <code>__syncthreads()</code>，它要求线程块内的所有线程共同参与。它绝不能放在线程发散或 Warpgroup 发散的分支中：如果将其置于 <code>if wg_id == 0:</code> 内部，其他 Warpgroup 永远不会到达该同步点，导致核函数死锁。当仅需同步单个 Warpgroup 时，请使用 Warpgroup 作用域的 <code>T.cuda.warpgroup_sync(id)</code>（详见 GEMM 进阶章节与下文“CUDA C++/PTX 内联原语”一节）。</p>
+<p>同样的谨慎也适用于屏障初始化。高层封装 <code>MBarrier.init()</code> 会自动发出单线程守卫（<code>if (threadIdx.x &lt; 1)</code>）。若将该调用嵌套在另一个发散分支内部，可能导致屏障未被初始化，进而触发未指明的启动失败（unspecified launch failure）。而原始的 <code>T.ptx.mbarrier.init.shared__cta.b64</code> 内联原语不会自动添加此守卫，调用方必须自行选定执行初始化的线程。</p>
+<h3 id="循环loop">循环（<code>loop</code>）</h3>
+<p>循环共有四种形式；普通的 Python <code>range</code> 会转为 <code>T.serial</code>：</p>
+<ul>
+<li><code>T.serial(n)</code> —— 顺序循环（<code>ptxas</code> 仍可能对其进行展开）。</li>
+<li><code>T.unroll(n)</code> —— 完全展开（展开为直线型顺序语句）。</li>
+<li><code>T.vectorized(n)</code> —— 向量化循环。</li>
+<li><code>T.grid(*extents)</code> —— 多重嵌套循环。</li>
+</ul>
+<p>循环内部支持 <code>break</code> / <code>continue</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i, j <span class="hljs-keyword">in</span> T.grid(<span class="hljs-number">8</span>, <span class="hljs-number">8</span>):
+    B[i, j] = T.<span class="hljs-built_in">max</span>(A[i, j], T.float32(<span class="hljs-number">0.0</span>))
+</code></pre>
+<pre><code class="hljs language-c++"><span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">8</span>; ++i)
+  <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j = <span class="hljs-number">0</span>; j &lt; <span class="hljs-number">8</span>; ++j)
+    B_ptr[i * <span class="hljs-number">8</span> + j] = <span class="hljs-built_in">max</span>(A_ptr[i * <span class="hljs-number">8</span> + j], <span class="hljs-number">0.0f</span>);
+</code></pre>
+<p>而 <code>T.unroll(4)</code> 则会直接展开为四条直线型语句，不再保留循环结构。</p>
+<h3 id="while-循环"><code>while</code> 循环</h3>
+<p><code>while</code> 循环持续执行直到条件为假。请配合可变标量计数器使用（参见上文“缓冲区与内存”一节）：</p>
+<pre><code class="hljs language-python">i: T.int32 = <span class="hljs-number">0</span>
+<span class="hljs-keyword">while</span> i &lt; <span class="hljs-number">64</span>:
+    A[i] = A[i] + T.float32(<span class="hljs-number">1.0</span>)
+    i += <span class="hljs-number">1</span>
+</code></pre>
+<p>它会降级为一个带提前退出 <code>break</code> 的 <code>while (1)</code>（计数器是一个单元素寄存器缓冲区）：</p>
+<pre><code class="hljs language-c++"><span class="hljs-type">int</span> i_ptr[<span class="hljs-number">1</span>];
+i_ptr[<span class="hljs-number">0</span>] = <span class="hljs-number">0</span>;
+<span class="hljs-keyword">while</span> (<span class="hljs-number">1</span>) {
+  <span class="hljs-keyword">if</span> (!(i_ptr[<span class="hljs-number">0</span>] &lt; <span class="hljs-number">64</span>)) { <span class="hljs-keyword">break</span>; }
+  A_ptr[i_ptr[<span class="hljs-number">0</span>]] = A_ptr[i_ptr[<span class="hljs-number">0</span>]] + <span class="hljs-number">1.0f</span>;
+  i_ptr[<span class="hljs-number">0</span>] = i_ptr[<span class="hljs-number">0</span>] + <span class="hljs-number">1</span>;
+}
+</code></pre>
+<hr>
+<h2 id="cuda-cptx-内联原语">CUDA C++/PTX 内联原语</h2>
+<p>当没有现成的 Tile 原语覆盖所需操作时，有两种更底层的方案可用：<strong>调用后端内联原语</strong>（来自 <code>tvm_tirx.backend.cuda</code> 的 <code>T.cuda.*</code> / <code>T.ptx.*</code> 命名空间），或者<strong>内联原始 CUDA</strong> 源码。</p>
+<h3 id="调用后端内联原语">调用后端内联原语</h3>
+<p><code>T.cuda.*</code> 与 <code>T.ptx.*</code> 直接暴露 CUDA 后端的设备内联原语——包括线程同步、mbarrier、归约，以及 PTX 数据搬运 / MMA 指令族：</p>
+<pre><code class="hljs language-python">T.cuda.cta_sync()                    <span class="hljs-comment"># block barrier (__syncthreads)</span>
+T.cuda.warp_sync()                   <span class="hljs-comment"># __syncwarp</span>
+T.cuda.warpgroup_sync(<span class="hljs-number">8</span>)             <span class="hljs-comment"># warpgroup barrier</span>
+
+bar = T.alloc_shared((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>)
+T.ptx.mbarrier.init.shared__cta.b64(bar.data, <span class="hljs-number">1</span>)     <span class="hljs-comment"># mbarrier for async completion</span>
+T.cuda.mbarrier_wait(bar.data, phase)
+</code></pre>
+<p>下面是一个完整可运行的示例——借助 <code>T.gpu_warp_shuffle_xor</code> 实现 Warp 级全归约（all-reduce）：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@T.function</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">warp_reduce</span>(<span class="hljs-params">A: T.Tensor(<span class="hljs-params">(<span class="hljs-params"><span class="hljs-number">32</span>,</span>), <span class="hljs-string">&quot;float32&quot;</span>, align=<span class="hljs-number">16</span></span>)</span>):
+    T.device_entry(launch=T.cuda.LaunchConfig(grid=[<span class="hljs-number">1</span>], block=<span class="hljs-number">32</span>))
+    cta_id = T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>); warp_id = T.cuda.warp_id(); lane_id = T.cuda.lane_id()
+    v = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;float32&quot;</span>); i = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;int32&quot;</span>)
+    v[<span class="hljs-number">0</span>] = T.float32(<span class="hljs-number">31</span> - lane_id)
+    i[<span class="hljs-number">0</span>] = <span class="hljs-number">16</span>
+    <span class="hljs-keyword">while</span> i[<span class="hljs-number">0</span>] &gt;= <span class="hljs-number">1</span>:
+        v[<span class="hljs-number">0</span>] += T.gpu_warp_shuffle_xor(<span class="hljs-number">0xFFFFFFFF</span>, v[<span class="hljs-number">0</span>], i[<span class="hljs-number">0</span>], <span class="hljs-number">32</span>, <span class="hljs-number">32</span>)
+        i[<span class="hljs-number">0</span>] = i[<span class="hljs-number">0</span>] // <span class="hljs-number">2</span>
+    A[lane_id] = v[<span class="hljs-number">0</span>]
+</code></pre>
+<p>其中的 shuffle 操作直接降级为 <code>__shfl_xor_sync</code>：</p>
+<pre><code class="hljs language-c++">v_ptr[<span class="hljs-number">0</span>] = v_ptr[<span class="hljs-number">0</span>] + __shfl_xor_sync(<span class="hljs-number">0xFFFFFFFF</span>, v_ptr[<span class="hljs-number">0</span>], i_ptr[<span class="hljs-number">0</span>], <span class="hljs-number">32</span>);
+</code></pre>
+<p><code>T.ptx.*</code> / <code>T.cuda.*</code> 下的其他指令族还包括：<code>cp.async</code>（LDGSTS）、<code>cp.async.bulk.tensor</code>（TMA）、<code>ldmatrix</code> / <code>stmatrix</code>、<code>tcgen05.*</code>（Blackwell MMA）、<code>atomic_add</code>、<code>fence</code> 等。完整的 <code>tvm_tirx.backend.cuda</code> 接口请查阅后端 API 参考。</p>
+<h3 id="同步语义">同步语义</h3>
+<p>在 GEMM 和 Flash Attention 核函数中，有四种同步机制反复出现。由于它们控制着异步硬件引擎和并行线程组，误用其中任意一种通常都会导致静默数据损坏或死锁。</p>
+<p><strong>Mbarrier 相位（Mbarrier Phases）。</strong> Mbarrier 使用单个内部相位比特（phase bit）来跟踪到达状态。<code>T.cuda.mbarrier_wait(bar, phase)</code> 原语会持续阻塞，直到屏障的内部相位与调用方传入的 <code>phase</code> 参数<em>不同</em>为止。因此，在跨循环迭代复用同一个屏障时，调用方必须在每次等待完成后翻转其本地相位跟踪器（<code>phase ^= 1</code>）。如果忘记翻转，后续的等待可能会因为匹配到更早阶段的相位而提前返回，从而让消费者在当前生产者或异步操作尚未完成时就读取数据。GEMM 基础章节给出了完整的相位跟踪表。</p>
+<p><strong>线程选举（Election）。</strong> <code>T.cuda.elect_sync()</code> 会在<em>一个 Warp 内选举单个活跃 Lane</em>——既不一定是 Lane 0，也不是整个 CTA 只选一个线程。要将发射者精确收窄到唯一的一个线程，必须配合 Warp 级守卫使用。在 GEMM 基础章节中，正是通过 <code>if warp_id == 0:</code> 紧跟 <code>if T.cuda.elect_sync():</code> 的模式来发射 <code>Tx.apply</code> 和 <code>tcgen05.commit</code>。</p>
+<p><strong>命名 Warpgroup 屏障（Named Warpgroup Barriers）。</strong> <code>T.cuda.cta_sync()</code> 映射到 <code>__syncthreads()</code>，要求 CTA 中的<em>每一个</em>线程都到达。一旦各个 Warpgroup 特化到不同的执行路径上，在某个 Warpgroup 分支内放置 <code>cta_sync()</code> 就会导致核函数死锁，因为其他 Warpgroup 永远不会到达该点。硬件提供了 16 个命名屏障（ID 从 0 到 15）；<code>T.cuda.warpgroup_sync(10)</code> 仅同步单个 Warpgroup 内的线程。可能同时处于活跃状态的独立同步必须使用互不相同的 ID（例如 <code>warpgroup_sync(wg_id + 10)</code>）。在前一次使用某 ID 的同步完成后，该 ID 可以被复用。详见 GEMM 进阶章节。</p>
+<p><strong>内存栅栏（Fences）。</strong> 栅栏用于确保生产者的写入顺序先于消费者（通常是异步引擎）的读取：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">栅栏（Fence）</th>
+<th style="text-align:left">保证的先后顺序</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>T.ptx.fence.proxy.async_.shared__cta()</code></td>
+<td style="text-align:left">确保线程对共享内存的写入先于异步代理（TMA 存储 / MMA）的读取</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>T.ptx.fence.mbarrier_init.release.cluster()</code></td>
+<td style="text-align:left">确保 mbarrier 初始化先于后续使用该屏障的到达（arrive）或等待（wait）操作</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>T.ptx.tcgen05.fence__after_thread_sync()</code></td>
+<td style="text-align:left"><code>tcgen05</code> 回写路径上的保守定序栅栏（用于 TMEM 读回之前；TMA 到 MMA 路径上不需要）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="内联原始-cuda">内联原始 CUDA</h3>
+<p>对于完全没有对应内联原语的操作，可以通过 <code>T.cuda.func_call(name, *args, SOURCE, ty=...)</code> 从源码字符串注入一个 <code>__device__</code> 函数：</p>
+<pre><code class="hljs language-python">SRC = <span class="hljs-string">r&quot;&quot;&quot;
+__device__ __forceinline__ float my_relu(float x) { return x &gt; 0.f ? x : 0.f; }
+&quot;&quot;&quot;</span>
+
+<span class="hljs-meta">@T.function</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">k</span>(<span class="hljs-params">A: T.Tensor(<span class="hljs-params">(<span class="hljs-params"><span class="hljs-number">256</span>,</span>), <span class="hljs-string">&quot;float32&quot;</span></span>), B: T.Tensor(<span class="hljs-params">(<span class="hljs-params"><span class="hljs-number">256</span>,</span>), <span class="hljs-string">&quot;float32&quot;</span></span>)</span>):
+    T.device_entry(launch=T.cuda.LaunchConfig(grid=[<span class="hljs-number">1</span>], block=[<span class="hljs-number">256</span>])); bx = T.cuda.block_idx(<span class="hljs-string">&quot;x&quot;</span>); tx = T.cuda.thread_idx(<span class="hljs-string">&quot;x&quot;</span>)
+    B[tx] = T.cuda.func_call(<span class="hljs-string">&quot;my_relu&quot;</span>, A[tx], SRC, ty=<span class="hljs-string">&quot;float32&quot;</span>)
+</code></pre>
+<p>该源码会被原样输出，并自动接好调用点：</p>
+<pre><code class="hljs language-c++"><span class="hljs-function">__device__ __forceinline__ <span class="hljs-type">float</span> <span class="hljs-title">my_relu</span><span class="hljs-params">(<span class="hljs-type">float</span> x)</span> </span>{ <span class="hljs-keyword">return</span> x &gt; <span class="hljs-number">0.f</span> ? x : <span class="hljs-number">0.f</span>; }
+<span class="hljs-comment">// ...</span>
+B_ptr[tx] = <span class="hljs-built_in">my_relu</span>(A_ptr[tx]);
+</code></pre>
+<hr>
+<h2 id="解析器工具">解析器工具</h2>
+<p>有若干辅助工具作用于<strong>解析期（parse time）</strong>（即 TVMScript 转换为 TIRx 的阶段），它们使你能够内联由 Python 计算得到的值、抽离可复用代码片段，以及打包解析器侧的状态对象。</p>
+<h3 id="tmetavar-保留-python-元数据"><code>T.meta_var</code> —— 保留 Python 元数据</h3>
+<p><code>T.meta_var(x)</code> 原样返回 <code>x</code>。它适合保留解析器侧的句柄或由 Python 元数据构成的元组。它不会绕过常规的赋值规则：在 TVMScript 内部赋值的标量表达式仍会创建原生的 IR 值绑定。形状参数、指令宽度以及 TMA box 尺寸应当在 <code>@T.function</code> 外部的 Python 工厂函数中预先算好。</p>
+<pre><code class="hljs language-python">widths = T.meta_var((<span class="hljs-number">32</span>, <span class="hljs-number">64</span>))  <span class="hljs-comment"># the tuple remains Python metadata</span>
+<span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> T.unroll(widths[<span class="hljs-number">0</span>]):
+    acc[<span class="hljs-number">0</span>] = acc[<span class="hljs-number">0</span>] + A[tx, j]
+</code></pre>
+<p>普通的 <code>range(n)</code> 会创建一个顺序 TIRx 循环；<code>T.unroll(n)</code> 则将其标记为在降级阶段展开。<code>meta_var</code> 不会让一个运行时值在其输入变化时自动重新计算。对于持久化调度器（persistent scheduler），必须在每个任务循环内部、当前游标更新之后再计算 Tile 坐标。</p>
+<h3 id="tinline-内联函数"><code>@T.inline</code> —— 内联函数</h3>
+<p><code>@T.inline</code> 定义的函数会在解析阶段于<strong>每个调用点直接内联展开</strong>——生成的目标代码中不会出现函数调用。它遵循 Python 的词法作用域（LEGB）以及延迟绑定规则，因此函数参数会遮蔽（shadow）外层同名变量：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@T.inline</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add_into</span>(<span class="hljs-params">acc, x</span>):
+    acc[<span class="hljs-number">0</span>] = acc[<span class="hljs-number">0</span>] + x
+
+add_into(acc, A[tx, j])       <span class="hljs-comment"># inlined -&gt; acc[0] = acc[0] + A[tx, j]</span>
+</code></pre>
+<h3 id="tmetaclass-解析器侧状态对象"><code>@T.meta_class</code> —— 解析器侧状态对象</h3>
+<p><code>@T.meta_class</code> 用于标记一个普通 Python 类，使其<strong>实例成为解析器元值（parser meta values）</strong>：实例的属性字段可以持有缓冲区和标量，从而将相关的内存分配与状态打包到同一个对象中并在核函数体内使用。</p>
+<p>请在 <code>@T.function</code> 外部定义 <code>State</code>，然后在已经分配好 <code>smem</code> 的核函数体内实例化它并使用其字段：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@T.meta_class</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">State</span>:
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, smem</span>):
+        <span class="hljs-variable language_">self</span>.acc = T.bind_(T.alloc_local([<span class="hljs-number">1</span>], <span class="hljs-string">&quot;float32&quot;</span>))
+        <span class="hljs-variable language_">self</span>.buf = T.bind_(T.decl_tensor(smem, ty_args=[
+            T.Tensor((<span class="hljs-number">64</span>,), <span class="hljs-string">&quot;float16&quot;</span>, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>)]))
+
+s = State(smem.ptr_to([<span class="hljs-number">0</span>]))
+s.acc[<span class="hljs-number">0</span>] = T.float32(<span class="hljs-number">0.0</span>)     <span class="hljs-comment"># use its fields like ordinary buffers</span>
+<span class="hljs-comment"># ... s.buf[i] ...</span>
+</code></pre>
+<p>这种方式非常适合将核函数的流水线状态（屏障、累加器、暂存视图）组织在一起，避免在函数体中到处透传大量零散局部变量。</p>
+<h3 id="tconstexpr"><code>T.constexpr</code></h3>
+<p>使用 <code>T.constexpr</code> 注解的参数会由 <code>@T.jit</code> 的 <code>.specialize(...)</code> 在特化阶段固定下来。在函数体内，<code>if T.constexpr(condition)</code> 会在解析期按 Python 条件静态选择分支。它适用于已知的特化标志，例如 FA4 中的 <code>is_causal</code>。而普通的 <code>if</code> 则会构造 IR 控制流并同时解析两个分支。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../appendix-debugging/"><span class="pager-dir">← 上一章 (App B)</span><span class="pager-title">附录 B：异步 Kernel 排障</span></a>
+        <a class="pager-card next" href="../appendix-compiler-internals/"><span class="pager-dir">下一章 (App D) →</span><span class="pager-title">附录 D：TIRx 编译器内部</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#数据类型与表达式">数据类型与表达式</a></li><li class="toc-h3"><a href="#表达式数据类型expression-dtypes">表达式数据类型（Expression dtypes）</a></li><li class="toc-h3"><a href="#dtype-与-type-的区别">dtype 与 type 的区别</a></li><li class="toc-h3"><a href="#指针handle">指针（handle）</a></li><li class="toc-h2"><a href="#缓冲区与内存">缓冲区与内存</a></li><li class="toc-h3"><a href="#声明缓冲区">声明缓冲区</a></li><li class="toc-h3"><a href="#共享内存shared-memory">共享内存（Shared memory）</a></li><li class="toc-h3"><a href="#寄存器registers">寄存器（Registers）</a></li><li class="toc-h3"><a href="#张量内存tensor-memory">张量内存（Tensor memory）</a></li><li class="toc-h3"><a href="#缓冲区-apibuffer-apis">缓冲区 API（Buffer APIs）</a></li><li class="toc-h2"><a href="#控制流">控制流</a></li><li class="toc-h3"><a href="#if-条件分支">if 条件分支</a></li><li class="toc-h3"><a href="#一致控制流与发散控制流uniform-vs-divergent-control-flow">一致控制流与发散控制流（Uniform vs. divergent control flow）</a></li><li class="toc-h3"><a href="#循环loop">循环（loop）</a></li><li class="toc-h3"><a href="#while-循环">while 循环</a></li><li class="toc-h2"><a href="#cuda-cptx-内联原语">CUDA C++/PTX 内联原语</a></li><li class="toc-h3"><a href="#调用后端内联原语">调用后端内联原语</a></li><li class="toc-h3"><a href="#同步语义">同步语义</a></li><li class="toc-h3"><a href="#内联原始-cuda">内联原始 CUDA</a></li><li class="toc-h2"><a href="#解析器工具">解析器工具</a></li><li class="toc-h3"><a href="#tmetavar-保留-python-元数据">T.meta_var —— 保留 Python 元数据</a></li><li class="toc-h3"><a href="#tinline-内联函数">@T.inline —— 内联函数</a></li><li class="toc-h3"><a href="#tmetaclass-解析器侧状态对象">@T.meta_class —— 解析器侧状态对象</a></li><li class="toc-h3"><a href="#tconstexpr">T.constexpr</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

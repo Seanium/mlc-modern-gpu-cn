@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 8 章：异步屏障（mbarrier）与生产者-消费者流水线同步 · 交互精学版 · Modern GPU Programming</title>
+  <meta name="description" content="Phase 翻转、Expected Bytes 计数、Cluster 跨 CTA 到达与无锁环形队列" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../async-barriers/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link active" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 8 · 交互精学版</div>
+        <h1 class="chapter-title">第 8 章：异步屏障（mbarrier）与生产者-消费者流水线同步</h1>
+        <p class="chapter-subtitle">Phase 翻转、Expected Bytes 计数、Cluster 跨 CTA 到达与无锁环形队列</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../../async-barriers/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在 Blackwell 架构上，TMA 异步搬运与 <code>tcgen05.mma</code> 异步矩阵乘累加将<strong>指令发射（Issue）</strong>与<strong>硬件完成（Completion）</strong>彻底解耦。程序顺序（Program Order）只能证明一条指令先被提交到硬件队列，却无法保证它对 SMEM 或 TMEM 的写入已经结束。本章将深入拆解共享内存硬件同步原语 <strong><code>mbarrier</code></strong> 的 64 位状态机、到达计数与传输字节数（<code>expect_tx</code>）的双重完成判据、单比特相位奇偶性（Phase Parity）的工作机理，以及深度为 $S$ 的多阶段生产者-消费者环形缓冲区的形式化同步证明。</p>
+<div class="callout"><p><strong>核心硬件直觉：为什么不能只靠 <code>__syncthreads()</code>？</strong></p>
+<ul>
+<li><strong>粗粒度 vs 细粒度</strong>：<code>__syncthreads()</code> 强制 CTA 内所有线程原地停顿并会合，无法让 Producer Warp 在发起下一次 TMA 的同时让 Consumer Warp 继续执行 MMA。</li>
+<li><strong>分离式协议（Split-Phase Synchronization）</strong>：<code>mbarrier</code> 将“上报进度（<code>arrive</code>）”与“阻塞等待（<code>wait</code>）”拆成两个独立动作——生产者到达后可立刻继续发射后续异步任务，消费者仅在真正要读取数据或复用资源前才等待。</li>
+<li><strong>异构事件统一</strong>：普通线程、TMA DMA 引擎以及 Tensor Core（通过 <code>tcgen05.commit</code>）都可以向同一个 64 位 <code>mbarrier</code> 对象上报完成。</li>
+</ul>
+</div>
+<h2 id="1-mbarrier-64-位状态机与相位翻转phase-flip模型">1. <code>mbarrier</code> 64 位状态机与相位翻转（Phase-Flip）模型</h2>
+<p><code>mbarrier</code> 是驻留在共享内存（SMEM）中的 <strong>64 位不透明硬件同步对象</strong>。尽管其底层位域布局对程序员不可见，但在语义上可以精确抽象为一个四元组状态机：</p>
+<p>\[
+\mathcal{M} = \bigl(\, p,\; a_{\text{pend}},\; a_{\text{exp}},\; b_{\text{tx}} \,\bigr)
+\]</p>
+<p>其中每个分量的硬件职责如下表所示：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>状态分量</th>
+<th style="text-align:center">数学符号</th>
+<th>取值与初始状态（<code>init(count)</code> 后）</th>
+<th>硬件角色与修改路径</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Phase Parity</strong>（相位奇偶性）</td>
+<td style="text-align:center">$p$</td>
+<td>$p \in \{0, 1\}$，初始为 $0$</td>
+<td>标识当前同步轮次的奇偶性；仅在相位完成瞬间由硬件原子翻转 $p \leftarrow p \oplus 1$</td>
+</tr>
+<tr>
+<td><strong>Pending Arrival Count</strong>（待到达计数）</td>
+<td style="text-align:center">$a_{\text{pend}}$</td>
+<td>初始为 $a_{\text{exp}}$</td>
+<td>当前相位还缺少多少次显式/隐式到达；每次 <code>arrive</code> 减 $1$</td>
+</tr>
+<tr>
+<td><strong>Expected Arrival Count</strong>（期望到达数）</td>
+<td style="text-align:center">$a_{\text{exp}}$</td>
+<td>初始为 <code>count</code>（$\ge 1$）</td>
+<td>每轮相位总共要求的到达次数；相位翻转时硬件自动用它重置 $a_{\text{pend}}$</td>
+</tr>
+<tr>
+<td><strong>Transaction Count</strong>（待完成字节数）</td>
+<td style="text-align:center">$b_{\text{tx}}$</td>
+<td>初始为 $0$</td>
+<td>仍在异步传输途中的字节数；<code>expect_tx(B)</code> 加 $B$，硬件 <code>complete_tx(B)</code> 减 $B$</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="11-原子相位推进条件与状态转移">1.1 原子相位推进条件与状态转移</h3>
+<p>一个相位（Phase）结束的充要条件是<strong>待到达计数与待完成字节数同时归零</strong>：</p>
+<pre><code class="hljs language-text">pending arrival count == 0
+tx-count              == 0
+</code></pre>
+<p>一旦上述双条件在某次操作（线程 <code>arrive</code>、<code>tcgen05.commit</code> 触发的硬件到达，或最后一笔 TMA 的 <code>complete_tx</code>）后<strong>同时成立</strong>，硬件会以<strong>单步原子事务</strong>完成相位推进与状态重置：</p>
+<p>\[
+\bigl(p,\; a_{\text{pend}} = 0,\; a_{\text{exp}},\; b_{\text{tx}} = 0\bigr)
+\;\xrightarrow{\;\text{atomic phase flip}\;}\;
+\bigl(p \oplus 1,\; a_{\text{exp}},\; a_{\text{exp}},\; 0\bigr)
+\]</p>
+<div class="callout"><p><strong>硬件设计洞察：为什么复位与翻转必须是原子的？</strong></p>
+<p>在多阶段流水线中，生产者不会原地等待消费者读完；一旦某轮结束，下一轮的到达操作可能立刻到来。如果“翻转 $p$”与“恢复 $a_{\text{pend}} \leftarrow a_{\text{exp}}$”不是硬件原子操作，就会出现两类致命竞态：（1）消费者先看到翻转后的 $p$ 并放行，而下一轮生产者却在 $a_{\text{pend}}$ 尚未恢复为 $a_{\text{exp}}$ 时扣减导致下溢；（2）或者重新初始化 <code>mbarrier.init</code> 带来额外的全线程栅栏开销。硬件自动原子重置使得同一个 <code>mbarrier</code> 在整个 Kernel 生命周期内<strong>只需初始化一次</strong>，即可无限循环复用。</p>
+</div>
+<h3 id="12-mbarrier-核心原语状态转移表">1.2 <code>mbarrier</code> 核心原语状态转移表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>原语 / PTX 语义</th>
+<th>调用方</th>
+<th>状态转移规则</th>
+<th style="text-align:center">是否触发相位完成检查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mbarrier.init(mbar, count)</code></td>
+<td>初始化线程（后须线程同步使初始化可见）</td>
+<td>$p \leftarrow 0,\; a_{\text{exp}} \leftarrow \text{count},\; a_{\text{pend}} \leftarrow \text{count},\; b_{\text{tx}} \leftarrow 0$</td>
+<td style="text-align:center">否</td>
+</tr>
+<tr>
+<td><code>mbarrier.arrive(mbar)</code></td>
+<td>普通生产者 / 消费者线程</td>
+<td>$a_{\text{pend}} \leftarrow a_{\text{pend}} - 1$</td>
+<td style="text-align:center">是</td>
+</tr>
+<tr>
+<td><code>mbarrier.arrive.expect_tx(mbar, B)</code></td>
+<td>TMA 发射线程</td>
+<td>$a_{\text{pend}} \leftarrow a_{\text{pend}} - 1,\; b_{\text{tx}} \leftarrow b_{\text{tx}} + B$（原子生效）</td>
+<td style="text-align:center">是</td>
+</tr>
+<tr>
+<td>TMA 硬件 <code>complete_tx(B)</code></td>
+<td>TMA DMA 引擎（传输落盘 SMEM 后自动上报）</td>
+<td>$b_{\text{tx}} \leftarrow b_{\text{tx}} - B$</td>
+<td style="text-align:center">是</td>
+</tr>
+<tr>
+<td><code>tcgen05.commit...mbarrier::arrive</code></td>
+<td>MMA 发射线程登记，Tensor Core 完成后上报</td>
+<td>此前异步 tcgen05 指令全部结束后，系统自动执行 $a_{\text{pend}} \leftarrow a_{\text{pend}} - 1$</td>
+<td style="text-align:center">是</td>
+</tr>
+<tr>
+<td><code>mbarrier.try_wait.parity(mbar, q_p)</code></td>
+<td>消费者线程</td>
+<td><strong>不修改屏障状态</strong>；若当前硬件 $p \ne q_p$ 返回 <code>true</code>（说明相位 $q_p$ 已完成），否则返回 <code>false</code></td>
+<td style="text-align:center">否</td>
+</tr>
+<tr>
+<td><code>T.cuda.mbarrier_wait(mbar, q_p)</code></td>
+<td>TIRx 封装的阻塞等待</td>
+<td>内部循环调用 <code>try_wait.parity(mbar, q_p)</code> 直到返回 <code>true</code></td>
+<td style="text-align:center">否</td>
+</tr>
+</tbody>
+</table></div>
+<p>注意 <code>try_wait.parity(mbar, q_p)</code> 的判定逻辑极容易被初学者反过来理解：</p>
+<ul>
+<li>传入参数 <code>q_p</code> 是<strong>你想等待其结束的那个相位奇偶性</strong>（例如刚初始化完成时，第 0 轮正在进行，硬件处于 <code>p = 0</code>，此时消费者传入 <code>q_p = 0</code>）。</li>
+<li>只要硬件还在 <code>p = 0</code>（说明第 0 轮尚未完成），<code>p == q_p</code>，<code>try_wait</code> 返回 <code>false</code>，消费者继续等待。</li>
+<li>一旦第 0 轮所有到达与字节归零，硬件原子翻转到 <code>p = 1</code>。此时 <code>p != q_p</code>（$1 \ne 0$），<code>try_wait(mbar, 0)</code> 立即返回 <code>true</code>！</li>
+</ul>
+<h2 id="2-到达计数arrival-countvs-预期字节数expecttx">2. 到达计数（Arrival Count）vs 预期字节数（<code>expect_tx</code>）</h2>
+<p>理解 <code>mbarrier</code> 的核心分水岭，是搞清楚为什么 TMA 同步必须<strong>同时</strong>追踪 <code>pending_arrival_count</code> 与 <code>tx-count</code>，而不能只用其中一个。</p>
+<h3 id="21-三条异构更新路径的本质区别">2.1 三条异构更新路径的本质区别</h3>
+<pre><code class="hljs language-text">路径 (1) 普通线程释放资源      ──► mbarrier.arrive             ──► pending -= 1
+路径 (2) TMA 异步加载         ──► mbarrier.arrive.expect_tx(B) ──► pending -= 1, tx += B
+                              └──► [硬件 DMA 完成写入 SMEM]     ──► tx -= B (complete_tx)
+路径 (3) Blackwell UMMA 完成  ──► tcgen05.commit (登记追踪)
+                              └──► [Tensor Core 完成写入 TMEM] ──► 系统自动 pending -= 1
+</code></pre>
+<ul>
+<li><strong>为什么仅靠 <code>pending_arrival_count</code> 对 TMA 不够？</strong>
+发射线程调用 <code>cp.async.bulk.tensor</code> 仅仅是将描述符压入 TMA 队列，耗时仅数个时钟周期，而数据从 HBM/L2 经由 TMA 搬运到 SMEM 往往需要数百个时钟周期。如果线程只调用普通 <code>mbarrier.arrive</code>，<code>pending</code> 会立刻减至 0，消费者立刻读取 SMEM 就会读到未写完的脏数据（RAW 竞态）。</li>
+<li><strong>为什么仅靠 <code>tx-count</code> 也不够？</strong>
+设想某阶段需要 2 个线程各自登记 2,048 B 的 TMA 传输（<code>expected_arrival_count = 2</code>）。如果线程 0 先登记并完成了它的 2,048 B，此时 <code>tx-count</code> 会短暂回到 $0$。若没有 <code>pending_arrival_count</code>（此时仍为 $1$，因为线程 1 尚未到达）兜底，屏障就会在线程 1 甚至还没来得及发起 TMA 之前就错误地翻转相位！</li>
+<li><strong>结论</strong>：<code>pending_arrival_count == 0</code> 保证<strong>“所有参与者都已完成报到与字节登记”</strong>；<code>tx-count == 0</code> 保证<strong>“所有已登记的异步字节均已完整写入目标 SMEM”</strong>。二者缺一不可。</li>
+</ul>
+<h3 id="22-完整时间线拆解单屏障追踪两笔-2048-b-tma-加载">2.2 完整时间线拆解：单屏障追踪两笔 2,048 B TMA 加载</h3>
+<p>设一个生产者线程 <code>T0</code> 为某阶段发射两笔 TMA 加载——2,048 字节的 <code>A</code> Tile 与 2,048 字节的 <code>B</code> Tile，然后统一执行 <code>arrive.expect_tx(4096)</code>；消费者线程 <code>T1</code> 调用 <code>T.cuda.mbarrier_wait(mbar, 0)</code> 等待数据就绪。7 个时间步的硬件演化如下：</p>
+<pre><code class="hljs language-text">时刻 t:     t=0            t=1                t=2                t=3                       t=4                   t=5                        t=6
+          ────────────── ────────────────── ────────────────── ───────────────────────── ───────────────────── ────────────────────────── ──────────────
+T0 (Prod) init(mbar, 1) ║ TMA copy A(2048) │ TMA copy B(2048) │ arrive.expect_tx(4096)  │ [继续做其他工作]     │ [空闲/准备下一阶段]         │ ...
+          ──────────────╬──────────────────┼──────────────────┼─────────────────────────┼─────────────────────┼──────────────────────────┼──────────────
+TMA 引擎   [空闲]        ║ 搬运 A ...       │ 搬运 A / B ...   │ 搬运 A / B ...          │ A complete_tx(2048) │ B complete_tx(2048)      │ [空闲]
+          ──────────────╬──────────────────┼──────────────────┼────────────┬────────────┼──────────┬──────────┼─────────────┬────────────┼──────────────
+mbarrier  p=0,a=1,tx=0  ║ p=0,a=1,tx=0     │ p=0,a=1,tx=0     │ p=0,a=0,   ▼ tx=4096    │ p=0,a=0, ▼ tx=2048  │ p=1,a=1,    ▼ tx=0(翻转!) │ p=1,a=1,tx=0
+          ──────────────╬──────────────────┼──────────────────┼─────────────────────────┼─────────────────────┼──────────────────────────┼──────────────
+T1 (Cons)  [空闲]        ║ [空闲]           │ [空闲]           │ try_wait(0): 阻塞等待    │ try_wait(0): 阻塞    │ try_wait(0): 返回 true!  │ MMA 读 A / B
+                        ▲
+               __syncthreads() 确保 init 对 T1 与 TMA 可见
+</code></pre>
+<p>请注意以下三个工程细节：</p>
+<ol>
+<li><strong>初始化后的可见性同步</strong>：<code>t=0</code> 与 <code>t=1</code> 之间的虚线（<code>__syncthreads()</code> 或等价同步）至关重要。只有在 <code>mbarrier.init</code> 对所有参与线程可见之后，其他线程才能安全调用 <code>wait</code> 或 <code>arrive</code>。</li>
+<li><strong>乱序完成无关性</strong>：在 <code>t=4</code> 与 <code>t=5</code>，硬件上报 <code>complete_tx(2048)</code> 的先后顺序完全可以是先 B 后 A，甚至分成更细粒度的包扣减；只要总计扣减满 $2048 + 2048 = 4096$ 字节，在最后一个包落盘的瞬间 <code>tx</code> 归零并与 <code>pending == 0</code> 汇合，触发原子翻转。</li>
+<li><strong>一次性合并声明</strong>：即使发射了多次 TMA 拷贝（A 和 B 共两次），如果由同一个生产者线程发射，完全可以合并调用一次 <code>arrive.expect_tx(2048 + 2048)</code>，前提是 <code>init</code> 时 <code>expected_arrival_count = 1</code>。</li>
+</ol>
+<h2 id="3-多阶段环形缓冲区circular-ring的相位追踪与同步证明">3. 多阶段环形缓冲区（Circular Ring）的相位追踪与同步证明</h2>
+<p>单个屏障按 <code>0 → 1 → 0 → 1</code> 交替翻转即可无限复用。但在现代 GPU GEMM / FlashAttention Kernel 中，为了隐藏数百周期的全局内存访存延迟，我们通常会分配深度为 $S$ 的共享内存环形缓冲区（例如 $S=2$ 双缓冲或 $S=4$ 四阶段流水线），并为每个槽位 $s \in \{0, \dots, S-1\}$ 配备一对独立屏障 <code>full[s]</code> 与 <code>empty[s]</code>。</p>
+<h3 id="31-从-s2-到任意深度-s-的相位映射规律">3.1 从 $S=2$ 到任意深度 $S$ 的相位映射规律</h3>
+<p>先回顾原书的两阶段（$S=2$）消费侧代码：</p>
+<pre><code class="hljs language-text">stage = iteration % 2
+T.cuda.mbarrier_wait(tma_bar.ptr_to([stage]), phase_tma)
+
+if stage == 1:
+    phase_tma ^= 1
+</code></pre>
+<p>其前 4 次迭代的演进轨迹为：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right">迭代 $t$</th>
+<th style="text-align:right">槽位 <code>stage</code> $= t \bmod 2$</th>
+<th style="text-align:right">等待的相位 <code>phase_tma</code></th>
+<th style="text-align:right">完成后屏障 <code>tma_bar[stage]</code> 新相位</th>
+<th style="text-align:right">本次迭代结束后的 <code>phase_tma</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1</td>
+</tr>
+<tr>
+<td style="text-align:right">2</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+</tr>
+<tr>
+<td style="text-align:right">3</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+</tr>
+</tbody>
+</table></div>
+<p>现在将其严格推广到<strong>任意流水线深度 $S \ge 1$</strong>：
+记第 $t$ 次迭代（$t = 0, 1, 2, \dots$）对应的环形槽位与环形遍历圈数（pass）为：</p>
+<p>\[
+s(t) = t \bmod S, \qquad q(t) = \left\lfloor \frac{t}{S} \right\rfloor
+\]</p>
+<p>那么在迭代 $t$，槽位 $s(t)$ 的屏障正处于它的第 $q(t)$ 轮使用，其理论相位奇偶性为：</p>
+<p>\[
+p(t) = q(t) \bmod 2 = \left\lfloor \frac{t}{S} \right\rfloor \bmod 2
+\]</p>
+<p><strong>等价性验证</strong>：每当迭代经过一整个完整环形周期（$s(t)$ 从 $0$ 依次走到 $S-1$），$\lfloor t / S \rfloor$ 保持不变；当 $t$ 满足 $t \bmod S = S - 1$ 并进入下一次迭代 $t + 1$ 时，$\lfloor (t+1)/S \rfloor = \lfloor t/S \rfloor + 1$，其模 2 奇偶性恰好翻转 $1$ 次！因此仅需用 1 个标量寄存器维护：</p>
+<pre><code class="hljs language-python">stage = t % S
+T.cuda.mbarrier_wait(full_bar.ptr_to([stage]), phase_full)
+<span class="hljs-keyword">if</span> stage == S - <span class="hljs-number">1</span>:
+    phase_full ^= <span class="hljs-number">1</span>
+</code></pre>
+<p>就能以零除法开销精确追踪全部 $S$ 个槽位的相位！同时注意，这只描述了软件侧顺序遍历环形缓冲区的逻辑进度，<strong>并未假设硬件上各阶段的 TMA 传输必须按发射顺序完成</strong>——即使 stage 1 的 TMA 比 stage 0 更早传完，<code>full_bar[1]</code> 提前翻转到相位 1，消费者在迭代 0 等待 <code>full_bar[0]</code> 完成后，到了迭代 1 去查 <code>full_bar[1]</code> 时会发现它已经处于相位 1（$\ne 0$），从而零延迟直接通过！</p>
+<h3 id="32-full-empty-双屏障协议与稳态循环">3.2 <code>full</code> / <code>empty</code> 双屏障协议与稳态循环</h3>
+<p>仅用 <code>full[stage]</code> 只能防止消费者读到未写完的脏数据（防 RAW），却无法防止跑得更快的生产者把消费者正在读取的 SMEM 槽位覆写掉（防 WAR）。因此完整的环形缓冲区复用协议为每个阶段配备<strong>一对互补屏障</strong>：</p>
+<figure class="book-figure"><img src="../../assets/images/mbarrier_stage_reuse_v2.svg" alt="单个 SMEM 阶段的 full/empty 双屏障复用协议" loading="lazy" /><figcaption>单个 SMEM 阶段的 full/empty 双屏障复用协议</figcaption></figure>
+<ul>
+<li><strong><code>full[stage]</code></strong>：数据所有权从 <strong>Producer（TMA） → Consumer（MMA）</strong> 交接（“缓冲区已填满，可读”）。</li>
+<li><strong><code>empty[stage]</code></strong>：缓冲区所有权从 <strong>Consumer（MMA） → Producer（TMA）</strong> 归还（“缓冲区已读完，可覆写”）。</li>
+</ul>
+<h3 id="33-环形生产者-消费者队列的三大形式化定理">3.3 环形生产者-消费者队列的三大形式化定理</h3>
+<p>下面我们为任意深度 $S \ge 1$ 的双屏障环形队列给出完整的正确性证明。</p>
+<h4>定理 1（RAW / WAR 严格无竞争不变量）</h4>
+<p>对任意槽位 $s \in \{0, \dots, S-1\}$ 与任意圈次 $q \ge 0$，记 $W(s, q)$ 为生产者在槽位 $s$ 第 $q$ 轮的 TMA 写入，$R(s, q)$ 为消费者对槽位 $s$ 第 $q$ 轮的 MMA 读取。由双屏障同步边建立的 Happens-Before（$\prec$）全序链为：</p>
+<p>\[
+W(s, 0) \xrightarrow{\text{full}[s],\; p=0} R(s, 0) \xrightarrow{\text{empty}[s],\; p=0} W(s, 1) \xrightarrow{\text{full}[s],\; p=1} R(s, 1) \xrightarrow{\text{empty}[s],\; p=1} W(s, 2) \prec \cdots
+\]</p>
+<p>一般地，对所有 $q \ge 0$：</p>
+<ol>
+<li><strong>无 RAW 竞态</strong>：$W(s, q) \prec R(s, q)$，因消费者必须先通过 <code>wait(full[s], q % 2)</code>，而 <code>full[s]</code> 只有在 $a_{\text{pend}}=0$ 且 $b_{\text{tx}}=0$（TMA 全部写入 SMEM）后才会从相位 $q \bmod 2$ 翻转。</li>
+<li><strong>无 WAR 竞态</strong>：$R(s, q) \prec W(s, q+1)$，因生产者在启动第 $q+1$ 轮写入前必须先通过 <code>wait(empty[s], q % 2)</code>，而 <code>empty[s]</code> 只有在消费者读完第 $q$ 轮并完成 <code>arrive</code>（或 <code>tcgen05.commit</code>）后才会从相位 $q \bmod 2$ 翻转。</li>
+</ol>
+<h4>定理 2（1-bit 相位奇偶性防混淆与无回绕证明）</h4>
+<p>一个自然的问题是：相位奇偶性只有 $1$ 比特（$0$ 和 $1$），如果生产者领先太多圈，会不会让消费者把第 $q+2$ 轮误当成第 $q$ 轮？</p>
+<p><strong>证明</strong>：设在任意物理时刻，对于某个固定槽位 $s$，生产者已进入的最高圈次为 $q_P(s)$，消费者已进入的最高圈次为 $q_C(s)$。</p>
+<ul>
+<li>由定理 1 的 RAW 约束，消费者在完成对 <code>full[s]</code> 第 $q$ 轮等待前无法进入第 $q$ 轮消费，故必然满足 $q_C(s) \le q_P(s)$。</li>
+<li>由定理 1 的 WAR 约束，生产者在消费者释放 <code>empty[s]</code> 第 $q$ 轮前无法进入第 $q+1$ 轮生产，故必然满足 $q_P(s) \le q_C(s) + 1$。</li>
+</ul>
+<p>合并两式得到核心有界差不变量：</p>
+<p>\[
+0 \le q_P(s) - q_C(s) \le 1 < 2
+\]</p>
+<p>即在任意时刻，同一槽位 $s$ 上生产者与消费者的圈次之差<strong>至多为 $1$</strong>，严格小于模数 $2$！换言之，对单个槽位 $s$ 而言，永远不可能同时存在两轮相隔 $2$ 的未消费事件，因此 $1$-bit 奇偶性 $q \bmod 2$ 在数学上是<strong>绝对无歧义（collision-free）</strong>的。</p>
+<h4>定理 3（零分支首轮初始化技巧：Initial Phase Offset）</h4>
+<p>注意在首圈 $q=0$（即前 $S$ 次迭代 $t = 0, \dots, S-1$）时，所有 $S$ 个 SMEM 槽位原本就是空的，生产者无需等待消费者释放就可以直接写入。如果用 <code>if t &gt;= S: wait(empty[s], ...)</code> 会引入分支。工程上更优雅的做法是利用 <strong>初始相位偏移（Initial Phase Offset）</strong>：</p>
+<ul>
+<li>硬件初始化：<code>full[0..S-1]</code> 与 <code>empty[0..S-1]</code> 全部 <code>init</code> 为初始硬件相位 $p_{\text{hw}} = 0$。</li>
+<li>消费者本地变量：<code>phase_full = 0</code>。</li>
+<li>生产者本地变量：<code>phase_empty = 1</code>（<strong>故意偏移 1！</strong>）。</li>
+</ul>
+<p>我们来逐圈验证生产者与消费者的统一无分支主循环：</p>
+<pre><code class="hljs language-text"># 生产者循环（phase_empty 初始 = 1）          # 消费者循环（phase_full 初始 = 0）
+for t in range(K_tiles):                       for t in range(K_tiles):
+    s = t % S                                      s = t % S
+    wait(empty[s], phase_empty)                    wait(full[s], phase_full)
+    issue_tma(smem[s], full[s])                    issue_mma(smem[s])
+    arrive_expect_tx(full[s], BYTES)               commit_or_arrive(empty[s])
+    if s == S - 1:                                 if s == S - 1:
+        phase_empty ^= 1                               phase_full ^= 1
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">圈次 $q$</th>
+<th style="text-align:center">生产者等待 <code>wait(empty[s], phase_empty)</code></th>
+<th style="text-align:center">此时 <code>empty[s]</code> 硬件实际相位</th>
+<th>行为与结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">$q = 0$（前 $S$ 步）</td>
+<td style="text-align:center">传入 <code>phase_empty = 1</code></td>
+<td style="text-align:center">初始硬件相位 $p_{\text{hw}} = 0$</td>
+<td>因为 $0 \ne 1$，<code>try_wait(1)</code> <strong>立刻返回 <code>true</code></strong>，零阻塞直接发射首轮 $S$ 笔 TMA！圈末 <code>phase_empty</code> 翻转为 <code>0</code>。</td>
+</tr>
+<tr>
+<td style="text-align:center">$q = 1$（第 $S..2S-1$ 步）</td>
+<td style="text-align:center">传入 <code>phase_empty = 0</code></td>
+<td style="text-align:center">消费者 $q=0$ 未结束时为 $0$；结束后翻转为 $1$</td>
+<td>若消费者尚未读完 $q=0$，$0 == 0$ 阻塞等待；消费者释放 <code>empty[s]</code> 后 $p_{\text{hw}}$ 变为 $1 \ne 0$，放行！圈末 <code>phase_empty</code> 翻转为 <code>1</code>。</td>
+</tr>
+<tr>
+<td style="text-align:center">$q = 2$（第 $2S..3S-1$ 步）</td>
+<td style="text-align:center">传入 <code>phase_empty = 1</code></td>
+<td style="text-align:center">消费者 $q=1$ 未结束时为 $1$；结束后翻转为 $0$</td>
+<td>若消费者尚未读完 $q=1$，$1 == 1$ 阻塞等待；释放后 $p_{\text{hw}}$ 变为 $0 \ne 1$，放行！</td>
+</tr>
+</tbody>
+</table></div>
+<p>归纳法立得：对任意 $q \ge 1$，生产者传入的期望相位恰好是 $(q - 1) \bmod 2$，精准对应消费者第 $q - 1$ 轮释放 <code>empty[s]</code> 前的相位！这一技巧彻底消除了流水线 Prologue 的条件分支，是 Blackwell 持久 Kernel 环形缓冲的标准范式。</p>
+<p>下面可以通过交互计算器调节流水线深度 $S$（即环形缓冲槽位数和 <code>full[S]</code>/<code>empty[S]</code> 屏障对数），观察不同 Tile 尺寸与 2-CTA 配置下单 SM 的 SMEM（228 KB）与 TMEM（256 KB）容量约束：</p>
+<div data-widget="blackwell-pipeline"></div>
+<h2 id="4-三大硬件交接路径与访存序memory-ordering速查">4. 三大硬件交接路径与访存序（Memory Ordering）速查</h2>
+<p><code>mbarrier</code> 解决的是<strong>时间上的先后完成信号</strong>，但在现代 GPU 的异构内存代理模型（Generic Proxy vs Async Proxy）下，跨代理的数据可见性还常常需要配合相应的访存序栅栏（Ordering Fence）。下表总结了 Blackwell Tensor Core Kernel 中最核心的三类交接协议：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>交接场景</th>
+<th>生产者（Producer）</th>
+<th>消费者（Consumer）</th>
+<th>被保护的数据 / 资源</th>
+<th>同步与访存序要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Threads → Async HW</strong></td>
+<td>普通计算线程写入 SMEM</td>
+<td>TMA Store 或 MMA 读取 SMEM</td>
+<td>SMEM Tile</td>
+<td>线程写入后必须建立同步与代理排序栅栏（如 <code>fence.proxy.async.shared::cta</code>），防止异步硬件读到旧缓存数据</td>
+</tr>
+<tr>
+<td><strong>TMA → MMA</strong></td>
+<td>TMA 发射线程 + TMA 引擎</td>
+<td>MMA 发射线程 + Tensor Core</td>
+<td>SMEM A/B Tile</td>
+<td>生产者 <code>arrive.expect_tx(bytes)</code> + 硬件 <code>complete_tx</code>；消费者 <code>mbarrier_wait(full[s], phase)</code> 并满足指令序约束</td>
+</tr>
+<tr>
+<td><strong>MMA → Epilogue</strong></td>
+<td>MMA 发射线程 + Tensor Core</td>
+<td>Epilogue Warps</td>
+<td>TMEM 累加器 Tile</td>
+<td>MMA 后紧跟 <code>tcgen05.commit...mbarrier::arrive</code>；Epilogue 先 <code>mbarrier_wait</code> 再加 tcgen05 排序栅栏（<code>tcgen05.fence::after_thread_sync</code>）读取 TMEM</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>工程阅读法：三步定位任意异步 Kernel 中的同步逻辑</strong></p>
+<p>每当你在阅读复杂的 Warp 专业化（Warp-Specialized）Kernel 时遇到一堆 <code>mbarrier_wait</code> / <code>arrive</code> / <code>commit</code>，只需按顺序回答三个问题即可理清全局数据流：</p>
+<ol>
+<li><strong>生产者是谁</strong>（谁在调用 <code>arrive</code>、<code>arrive.expect_tx</code> 或 <code>tcgen05.commit</code>）？</li>
+<li><strong>消费者是谁</strong>（谁在调用 <code>mbarrier_wait</code>）？</li>
+<li><strong>交接的数据或资源是什么</strong>（是 <code>full</code> 传递的数据所有权，还是 <code>empty</code> 归还的缓冲区/TMEM 槽位复用权）？</li>
+</ol>
+</div>
+<h2 id="5-深度推导与自测思考题">5. 深度推导与自测思考题</h2>
+<details class="problem-details"><summary>思考题 1：如果将 arrive 与 expect_tx 拆成两条独立指令执行，会发生什么致命竞态？</summary><div class="details-body"><p><strong>问题</strong>：假设一个 <code>mbarrier</code> 初始化为 <code>expected_arrival_count = 1</code>（即 <code>pending = 1, tx = 0, parity = 0</code>）。如果生产者线程不是调用原子的 <code>mbarrier.arrive.expect_tx(mbar, 4096)</code>，而是错误地先调用一次普通 <code>mbarrier.arrive(mbar)</code>，再调用 <code>expect_tx(4096)</code>，会发生什么？</p>
+<p><strong>解答</strong>：</p>
+<ol>
+<li>在第一条指令 <code>mbarrier.arrive(mbar)</code> 执行完毕的瞬间，<code>pending</code> 从 $1$ 降为 $0$，而此时 <code>tx</code> 仍然是 $0$！</li>
+<li>硬件检测到 <code>pending == 0 &amp;&amp; tx == 0</code> 立即成立，于是<strong>在 <code>expect_tx(4096)</code> 执行之前就原子翻转了相位</strong>（<code>parity: 0 → 1</code>, <code>pending: 0 → 1</code>, <code>tx: 0</code>）。</li>
+<li>消费者正在等待的 <code>try_wait(mbar, 0)</code> 会立刻看到 <code>parity == 1</code> 而提前返回，随即读取尚未传输完成的 SMEM（触发严重的数据损坏 / RAW 竞态）！</li>
+<li>更糟糕的是，紧接着执行的 <code>expect_tx(4096)</code> 会被算到<strong>下一相位（phase 1）</strong>头上，导致后续所有迭代的相位和字节计数彻底错位甚至死锁。</li>
+</ol>
+<p><strong>工程法则</strong>：如果希望一次性登记字节并到达，必须使用原子的 <code>mbarrier.arrive.expect_tx</code>；如果将字节声明与到达拆开，则<strong>必须先执行 <code>mbarrier.expect_tx(bytes)</code>（此时 <code>pending &gt;= 1</code> 阻止提前翻转），最后再执行 <code>mbarrier.arrive</code></strong>。</p>
+</div></details>
+<details class="problem-details"><summary>思考题 2：在深度 S = 4 的流水线中，如果生产者只跟踪 full[4] 却忘记等待 empty[4]，单比特相位为什么会彻底失效？</summary><div class="details-body"><p><strong>问题</strong>：假设深度 $S = 4$，我们在第 3.3 节证明了有 <code>empty[s]</code> 保护时满足 $0 \le q_P(s) - q_C(s) \le 1$。如果漏掉了 <code>empty[s]</code> 的等待，生产者连续发射到第 8 次迭代（$t = 8$，即 $s = 0, q = 2$），而消费者还停在第 0 次迭代（$s = 0, q = 0$），会发生什么？</p>
+<p><strong>解答</strong>：</p>
+<ol>
+<li><strong>首先是数据覆写（WAR 竞态）</strong>：当生产者执行 $t = 4$（$q_P(0) = 1$）时，已经覆写了消费者正在读取的 <code>smem[0]</code>（$q_C(0) = 0$）。</li>
+<li><strong>其次是相位回绕混淆（Phase Wraparound Aliasing）</strong>：
+<ul>
+<li>在 $t = 0$（$q = 0$）完成后，<code>full[0]</code> 硬件相位从 $0 \to 1$。</li>
+<li>在 $t = 4$（$q = 1$）完成后，<code>full[0]</code> 硬件相位从 $1 \to 0$。</li>
+<li>如果消费者此时才来执行第 $q = 0$ 轮的 <code>wait(full[0], parity=0)</code>，它看到的硬件相位恰好又回到了 $0$！于是消费者会误以为第 0 轮还没完成而<strong>永久阻塞等待下一轮翻转</strong>，或者在后续轮次中彻底错拍死锁。</li>
+</ul>
+</li>
+<li><strong>结论</strong>：<code>empty[s]</code> 不仅是数据覆写保护锁，更是保证 $q_P(s) - q_C(s) \le 1$ 从而使 <strong>1-bit phase parity 永不回绕冲突</strong> 的数学前提。</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：当一个阶段有 4 个 Warp（共 128 个线程）作为消费者读取同一个 SMEM Tile 时，empty[stage] 的 expected_arrival_count 应如何设置？</summary><div class="details-body"><p><strong>问题</strong>：设某阶段 <code>smem[stage]</code> 由 1 个 TMA 生产者线程填充，随后被 4 个消费者 Warp（共 128 个线程）共同读取。<code>full[stage]</code> 和 <code>empty[stage]</code> 的 <code>expected_arrival_count</code> 分别应该初始化为多少？如何降低 <code>empty[stage]</code> 的共享内存原子争用？</p>
+<p><strong>解答</strong>：</p>
+<ol>
+<li><strong><code>full[stage]</code></strong>：只需由 1 个发射 TMA 并调用 <code>arrive.expect_tx</code> 的生产者线程上报，因此 <code>init(full[stage], 1)</code>。</li>
+<li><strong><code>empty[stage]</code></strong>：有两种合法设计：
+<ul>
+<li><strong>全线程到达</strong>：若 128 个消费者线程各自在读完后调用 <code>mbarrier.arrive(empty[stage])</code>，则必须设置 <code>init(empty[stage], 128)</code>。</li>
+<li><strong>每 Warp 选举 1 线程（Warp-Uniform 聚合，更优）</strong>：由于同一 Warp 内的 32 个线程在 SIMT 锁步/隐式同步或 <code>__syncwarp()</code> 后读完数据，可以让每个 Warp 仅由 <code>lane_id == 0</code> 的 1 个线程代表本 Warp 调用 <code>mbarrier.arrive(empty[stage])</code>，此时只需设置 <code>init(empty[stage], 4)</code>，将对同一 SMEM 屏障地址的原子写争用降低 $32\times$！</li>
+<li><strong>Tensor Core 单线程消费（Blackwell <code>tcgen05.mma</code> 场景）</strong>：如果消费者是单线程发射的异步 UMMA，则由该 MMA 发射线程在发完该阶段的 MMA 后直接调用 <code>tcgen05.commit</code> 绑定到 <code>empty[stage]</code>，此时 <code>init(empty[stage], 1)</code> 即可！</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../tmem/"><span class="pager-dir">← 上一章 (Ch 7)</span><span class="pager-title">Blackwell TMEM 片上存储</span></a>
+        <a class="pager-card next" href="../clc/"><span class="pager-dir">下一章 (Ch 9) →</span><span class="pager-title">CLC 动态持久调度</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-mbarrier-64-位状态机与相位翻转phase-flip模型">1. mbarrier 64 位状态机与相位翻转（Phase-Flip）模型</a></li><li class="toc-h3"><a href="#11-原子相位推进条件与状态转移">1.1 原子相位推进条件与状态转移</a></li><li class="toc-h3"><a href="#12-mbarrier-核心原语状态转移表">1.2 mbarrier 核心原语状态转移表</a></li><li class="toc-h2"><a href="#2-到达计数arrival-countvs-预期字节数expecttx">2. 到达计数（Arrival Count）vs 预期字节数（expect_tx）</a></li><li class="toc-h3"><a href="#21-三条异构更新路径的本质区别">2.1 三条异构更新路径的本质区别</a></li><li class="toc-h3"><a href="#22-完整时间线拆解单屏障追踪两笔-2048-b-tma-加载">2.2 完整时间线拆解：单屏障追踪两笔 2,048 B TMA 加载</a></li><li class="toc-h2"><a href="#3-多阶段环形缓冲区circular-ring的相位追踪与同步证明">3. 多阶段环形缓冲区（Circular Ring）的相位追踪与同步证明</a></li><li class="toc-h3"><a href="#31-从-s2-到任意深度-s-的相位映射规律">3.1 从 $S=2$ 到任意深度 $S$ 的相位映射规律</a></li><li class="toc-h3"><a href="#32-full-empty-双屏障协议与稳态循环">3.2 full / empty 双屏障协议与稳态循环</a></li><li class="toc-h3"><a href="#33-环形生产者-消费者队列的三大形式化定理">3.3 环形生产者-消费者队列的三大形式化定理</a></li><li class="toc-h2"><a href="#4-三大硬件交接路径与访存序memory-ordering速查">4. 三大硬件交接路径与访存序（Memory Ordering）速查</a></li><li class="toc-h2"><a href="#5-深度推导与自测思考题">5. 深度推导与自测思考题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

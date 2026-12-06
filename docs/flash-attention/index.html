@@ -1,0 +1,1021 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 15 章：FlashAttention-4——Blackwell 双 MMA 与在线 Softmax · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="双 MMA 流水编排、Online Softmax 重缩放与指数隐藏、因果掩码与 GQA 实现" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/flash-attention/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link active" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 15 · 完整译文版</div>
+        <h1 class="chapter-title">第 15 章：FlashAttention-4——Blackwell 双 MMA 与在线 Softmax</h1>
+        <p class="chapter-subtitle">双 MMA 流水编排、Online Softmax 重缩放与指数隐藏、因果掩码与 GQA 实现</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/flash-attention/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>本章概览</strong></p>
+<ul>
+<li>FlashAttention 按块处理 <code>K</code> 和 <code>V</code>，并通过在线（online）Softmax 维护逐行状态，从而避免将完整的注意力分数矩阵写入 GMEM。</li>
+<li>FA4 针对 Blackwell 架构重组了流水线：不同角色分别执行 QKᵀ MMA、Softmax、PV MMA 与输出校正（correction），同时由 TMEM 在这些阶段之间传递 <code>S</code>、<code>P</code> 与 <code>O</code>。</li>
+<li>条件重缩放（conditional rescaling）避免了大量针对 <code>O</code> 的 TMEM 往返访问，而硬件 <code>exp2</code> 与基于 FMA 的多项式近似则共同分担指数运算负载。</li>
+</ul>
+</div>
+<p>注意力机制（Attention）是 Transformer 模型的核心算子，也是长序列场景下最主要的性能与显存瓶颈之一。本章研究面向 Blackwell GPU 优化的注意力前向内核——Flash Attention 4（FA4）。给定查询（Query）<code>Q</code>、键（Key）<code>K</code> 和值（Value）<code>V</code>，它计算：</p>
+<p>\[O = \text{softmax}(QK^{\top} / \sqrt{d})V\]</p>
+<p>其中，<code>QKᵀ</code> 给出查询与键之间的注意力分数，$d$ 为每个注意力头的维度。除以 $\sqrt{d}$ 可使点积幅值保持受控；逐行 Softmax 将分数转换为注意力权重，再乘以 <code>V</code> 即得到输出 <code>O</code>。直接实现会将完整的分数矩阵物化（materialize）到内存中，导致随着序列长度增长产生巨大的访存流量。</p>
+<p>FlashAttention 将计算划分为块，在片上仅保留当前分块（tile）与逐行 Softmax 状态，从而在避免物化完整分数矩阵的同时严格保持与标准注意力等价的计算结果。历代版本的核心差异主要在于如何将该算法映射到 GPU 硬件上：FlashAttention-2 改进了线程块（thread block）与 Warp 之间的任务划分；FlashAttention-3 在 Hopper 架构上利用 TMA、WGMMA 与 Warp 特化（warp specialization）将数据搬运、两次 MMA 以及 Softmax 交错执行；而 FA4 面向 Blackwell 架构，围绕 <code>tcgen05</code> 与 TMEM 重新组织了整条流水线。</p>
+<p>前几章关于 GEMM 的内容已经介绍了这些 Blackwell 硬件通路：TMA 搬运 Tile，<code>tcgen05</code> 执行 MMA，TMEM 存放累加器。FA4 将它们串联成一条不同的计算链：QKᵀ MMA 计算分数 Tile <code>S = QKᵀ</code>，CUDA Core 将 <code>S</code> 转换为未归一化的注意力权重 Tile <code>P</code>，随后 PV MMA 利用 <code>P</code> 与 <code>V</code> 更新输出累加器 <code>O</code>。沿用 FA4 论文中的术语，本章将这两次矩阵乘分别称为 QKᵀ MMA 与 PV MMA。每当 Softmax 改变其指数参考基准时，TMEM 中已有的 <code>O</code> 必须先被转换到新的尺度下。</p>
+<p>本章围绕三个核心问题展开：TMEM 如何连接两次 MMA 与 Softmax、条件重缩放如何减少对 <code>O</code> 的重缩放操作次数，以及多条浮点执行通路如何分担指数求值。我们首先推导数学依赖关系，再深入剖析 <code>S</code>、<code>P</code>、<code>O</code> 的 TMEM 布局、Warpgroup 之间的分工，以及交接数据与存储资源的 Barrier 协议。</p>
+<h2 id="算法结构">算法结构</h2>
+<p>上述矩阵公式描述了完整的注意力计算。对于序列长度为 $L$ 的自注意力（self-attention），每个注意力头都对应一个 $L \times L$ 的分数矩阵 <code>S</code>，在 fp32 精度下占用 $4L^2$ 字节。如此庞大的完整矩阵无法常驻片上；若将其写回 GMEM 并在 Softmax 与第二次矩阵乘时重新读入，将引入随序列长度呈二次方增长的中间访存流量。FlashAttention 改为每次处理一个查询块，并以流式分块的方式遍历 <code>K</code> 与 <code>V</code>，从而彻底避免在 GMEM 中存放完整的 <code>S</code> 矩阵。</p>
+<p>考虑长度为 $L$ 的单头自注意力操作，<code>Q</code>、<code>K</code>、<code>V</code> 的形状均为 $L \times d$。设 $i$ 索引查询位置，$j$ 索引键/值位置，对应的行向量记为：</p>
+<p>\[q_i,k_j,v_j\in\mathbb{R}^d\]</p>
+<p>$q_i$ 与 $k_j$ 的点积给出了位置 $(i,j)$ 处的标量分数：</p>
+<p>\[s_{ij}=q_i\cdot k_j\]</p>
+<p>固定查询向量 $q_i$ 并将其与所有键向量 $k_j$ 做点积，便得到该查询对应的所有分数 $s_{ij}$，构成矩阵 $S=QK^\top$ 的第 $i$ 行。令 $m_i^{\max}$ 表示该行精确的最大分数：</p>
+<p>\[m_i^{\max}=\max_j s_{ij}\]</p>
+<p>基础数值稳定 Softmax 使用 $m_i^{\max}$ 作为指数参考基准。在求指数前先减去该基准，可使该行最大的指数输入为 0，从而避免数值上溢；由于分子和分母同时施加了相同的平移，归一化后的 Softmax 结果保持不变。每个位置上的未归一化注意力权重为：</p>
+<p>\[p_{ij}=\exp\left(\frac{s_{ij}-m_i^{\max}}{\sqrt d}\right)\]</p>
+<p>对该行的 $p_{ij}$ 求和得到未归一化权重和 $\ell_i$；用同样的 $p_{ij}$ 对值向量加权求和，得到尚未除以 $\ell_i$ 的输出向量 $o_i$：</p>
+<p>\[\ell_i=\sum_j p_{ij}\]</p>
+<p>\[o_i=\sum_j p_{ij}v_j\]</p>
+<p>最终输出为：</p>
+<p>\[O_i=\frac{o_i}{\ell_i}\]</p>
+<p>FlashAttention 按块处理 K/V。一旦当前块的分数被消费完毕，就可以直接丢弃。对于每一行，内核保留一个指数参考基准 $r_i$、滚动分母 $\ell_i$ 以及滚动加权和 $o_i$。基础在线 Softmax 总是将 $r_i$ 更新为迄今为止见过的最大分数，而 FA4 可能会暂时沿用旧基准。$\ell_i$ 与 $o_i$ 都是在当前 $r_i$ 的尺度下累积的。如果后续分块采用了更大的参考基准，就必须先把旧状态转换到新尺度下，再叠加当前块的贡献。</p>
+<p>基础在线 Softmax 只要遇到更大的行最大值就会执行该尺度转换。FA4 则先检查旧参考基准与候选参考基准之间的差值：当差值足够小时，保留旧基准，避免立即对已累积的输出进行重缩放。为了理解这一优化，我们先推导更换参考基准所带来的尺度转换公式。</p>
+<p>由于实现采用以 2 为底的指数运算，定义：</p>
+<p>\[\alpha=\frac{\log_2(e)}{\sqrt d}\]</p>
+<p>于是自然指数可改写为：</p>
+<p>\[\exp\left(\frac{s-m}{\sqrt d}\right)=2^{(s-m)\alpha}\]</p>
+<p>代码中将 $\alpha$ 命名为 <code>scale_log2</code>。设 $r_{\mathrm{old}}$ 为当前滚动状态所采用的参考基准，$m_{\mathrm{block}}$ 为当前块的行最大值。用下标 $c$ 表示候选值（candidate），则候选参考基准为：</p>
+<p>\[r_c=\max(r_{\mathrm{old}},m_{\mathrm{block}})\]</p>
+<p>定义二者在以 2 为底的指数域上的有符号差值为 $\delta$，对应代码变量 <code>delta</code>：</p>
+<p>\[\delta=(r_{\mathrm{old}}-r_c)\alpha\le 0\]</p>
+<p>$\delta$ 是旧参考基准减去候选参考基准在 base-2 指数单位下的度量，因此 $-\delta$ 即候选基准超出旧基准的幅度。由于 $r_c\ge r_{\mathrm{old}}$，$\delta$ 不可能为正。</p>
+<p><a href="https://arxiv.org/abs/2603.05451">FA4 论文</a> 通常将阈值设为 $\tau=\log_2(256)=8$。当 $-\delta=8$ 时，保留旧基准会使当前块中最大的未归一化权重达到 $2^8=256$；反之，若切换至候选基准，则需要将旧状态乘以 $2^\delta=1/256$。因此，该阈值在触发重缩放前最多允许 256 倍的尺度差异：<code>delta &gt;= -8</code> 时保留旧基准，而 <code>delta &lt; -8</code> 时切换基准。利用该阈值延迟重缩放能够减少校正通路的数据搬运与乘法开销；阈值取 8 在减少重缩放次数与限制指数增长之间取得了平衡。</p>
+<p>若本次迭代采纳候选参考基准 $r_c$，则在旧基准下累积的每一个指数项都必须乘以相同的因子：</p>
+<p>\[e^{(s-r_c)/\sqrt d}
+=e^{(s-r_{\mathrm{old}})/\sqrt d}
+\cdot e^{(r_{\mathrm{old}}-r_c)/\sqrt d}\]</p>
+<p>将该转换因子记为 $a_{\mathrm{scale}}$，可得：</p>
+<p>\[a_{\mathrm{scale}}
+=e^{(r_{\mathrm{old}}-r_c)/\sqrt d}
+=2^\delta\]</p>
+<p>切换到候选参考基准 $r_c$ 后，此前累积的分母 $\ell_i$ 与加权和 $o_i$ 仍处于旧尺度下。内核必须先将二者同乘以 $a_{\mathrm{scale}}=2^\delta$ 转换到新尺度，再累加当前块的贡献。在下方的伪代码中，$\ell_i$ 与 $o_i$ 对应 <code>row_sum</code> 与 <code>O</code>，而 <code>acc_scale = exp2(delta)</code> 负责计算该转换因子。</p>
+<p>跨 K/V 块持续维护的三个量在伪代码中的对应关系如下：</p>
+<ul>
+<li><code>row_max</code>：该行每个分数都要减去的指数参考基准 $r_i$。基础在线 Softmax 始终取迄今为止的最大分数；FA4 在阈值允许范围内可能会保留旧参考基准。因此，尽管名字叫 <code>row_max</code>，它在每次迭代中未必等于精确最大值 $m_i^{\max}$。</li>
+<li><code>row_sum</code>：迄今为止已处理的所有键位置上 $p_{ij}$ 的总和，即 $\ell_i$。</li>
+<li><code>O</code>：使用同一组 $p_{ij}$ 形成的加权和 $o_i$，仅在全部 K/V 块处理完毕后才除以 <code>row_sum</code>。</li>
+</ul>
+<p>由此形成三种情形：</p>
+<ul>
+<li>第一个 K/V 块不存在历史状态，直接采纳 <code>candidate_max</code>，并令 <code>acc_scale = 1</code>。</li>
+<li>当 <code>delta &gt;= -8</code> 时，内核保留旧基准，基于同一基准计算当前块，且由于旧状态无需转换，设 <code>acc_scale = 1</code>。</li>
+<li>当 <code>delta &lt; -8</code> 时，差值超过阈值，内核采纳 <code>candidate_max</code>，并令 <code>acc_scale = exp2(delta)</code> 将旧的 <code>row_sum</code> 与 <code>O</code> 转换到新尺度。</li>
+</ul>
+<p>下方伪代码给出了单个查询块的核心算法循环。它暂时忽略了 Warpgroup 角色分工与流水线重叠；真实内核执行的是完全相同的数学步骤，只是将它们交错分配给不同角色：</p>
+<pre><code class="hljs language-text">scale_log2 = log2(e) / sqrt(d)
+rescale_threshold = 8
+
+row_max = -inf
+row_sum = 0
+O = 0
+first_block = true
+
+for each (K_block, V_block):
+    S = Q_block @ K_block.T
+
+    if causal:
+        S[masked positions] = -inf
+
+    candidate_max = max(row_max, rowmax(S))
+
+    if first_block:
+        new_ref = candidate_max
+        acc_scale = 1
+    else:
+        delta = (row_max - candidate_max) * scale_log2  # delta &lt;= 0
+        if delta &gt;= -rescale_threshold:                 # gap stays within threshold
+            new_ref = row_max
+            acc_scale = 1
+        else:                                           # gap exceeds threshold
+            new_ref = candidate_max
+            acc_scale = exp2(delta)
+
+    row_max_safe = 0 if new_ref == -inf else new_ref
+    P = exp2((S - row_max_safe) * scale_log2)
+    row_sum = row_sum * acc_scale + rowsum(P)
+
+    block_O = P @ V_block
+    if first_block:
+        O = block_O
+    elif all(acc_scale == 1):
+        O += block_O
+    else:
+        O = O * acc_scale[:, None] + block_O
+
+    row_max = new_ref
+    first_block = false
+
+for each row:
+    O[row, :] = O[row, :] / row_sum[row] if row_sum[row] != 0 else 0
+store O
+</code></pre>
+<p><code>new_ref</code> 是本次迭代选定的指数参考基准。如果保留旧基准，则 <code>acc_scale=1</code>，滚动状态无需转换，<code>block_O</code> 可以直接累加；如果采纳候选基准，内核会先用 <code>acc_scale</code> 转换旧的 <code>row_sum</code> 与 <code>O</code>，再叠加 <code>block_O</code>。此处的 <code>all(acc_scale == 1)</code> 是对“何时可跳过 <code>O</code> 重缩放”的紧凑表述。实际内核会在 WG2 中以每个 Warp 负责的 32 行为粒度分别执行此判定。只有当所有 K/V 块都处理完成后，内核才执行最终的 <code>O / row_sum</code>。后文“重缩放与写回”一节将详细展开这一判定机制。</p>
+<p>如果某一行直到当前块（含当前块）都尚未遇到任何有效分数，那么其旧参考基准与当前块最大值均为 <code>-inf</code>，从而 <code>new_ref</code> 也为 <code>-inf</code>。若直接计算 <code>S - new_ref</code>，就会产生 <code>-inf - (-inf)</code>（NaN）。此时 <code>row_max_safe</code> 取 0，使被掩码掉的分数求指数后结果为 0，从而保持 <code>P</code>、<code>row_sum</code> 与 <code>O</code> 均为 0。如果更早的分块已经贡献过有效分数，后续完全被掩码的分块只会贡献 0，不会清零此前累积的 <code>row_sum</code> 或 <code>O</code>。</p>
+<p>将自然指数改写为 base-2 形式只是一次代数变换，其本身并不能消除指数执行通路的吞吐瓶颈。如果每个元素仍然全部走硬件 <code>exp2</code> 单元，这些单元依然会限制 Softmax 的吞吐率。</p>
+<p>为此，FA4 将指数求值拆分到两条执行通路上。在 <a href="https://arxiv.org/abs/2603.05451">FA4 论文</a> 中，一部分元素使用硬件 <code>exp2</code> 指令，其余元素则使用由 FP32 FMA 指令求值的三次多项式近似。在当前 TIRx 实现中，<code>ex2_emulation_tile</code> 提供了后一条通路。硬件指数单元（MUFU）与 FMA 单元因此可以并发工作，降低对单一执行通路的依赖。这种拆分只改变了指数的求值方式，并未改变上述在线 Softmax 的递推关系。</p>
+<p>当该算法映射到具体内核时，每个 K/V 块都会生成或更新三类 Tile，它们的存储位置决定了后续的布局与 Barrier 设计：</p>
+<ul>
+<li><code>S</code> 是分数 Tile，由 QKᵀ MMA 写入 TMEM。</li>
+<li><code>P</code> 是未归一化注意力权重 Tile，由 Softmax 从 TMEM 读出 <code>S</code> 到寄存器中，计算 <code>P = exp2((S - row_max_safe) * scale_log2)</code> 后再写回 TMEM。</li>
+<li><code>O</code> 是输出累加器 Tile，由 PV MMA 从 TMEM 读取 <code>P</code>、从 SMEM 读取 <code>V</code>，再累加回 TMEM 中的 <code>O</code>。</li>
+</ul>
+<p>当指数参考基准发生变化时，旧的 <code>O</code> 会被从 TMEM 读入寄存器、在寄存器中完成重缩放，并在下一次 PV MMA 累加之前写回 TMEM。</p>
+<h2 id="tile-原语数据流">Tile 原语数据流</h2>
+<p>明确 <code>S</code>、<code>P</code>、<code>O</code> 的角色后，我们可以将单个 K/V 块的处理展开为具体的数据通路：</p>
+<pre><code class="hljs language-text">Q, K:  GMEM --TMA load--&gt; SMEM --QKᵀ MMA--&gt; S in TMEM
+S:     TMEM --tcgen05.ld--&gt; registers --softmax--&gt; P in registers
+P:     registers --TMEM store--&gt; P in TMEM
+V:     GMEM --TMA load--&gt; V in SMEM
+P, V:  P in TMEM + V in SMEM --PV MMA--&gt; O in TMEM
+
+when needed: O in TMEM --tcgen05.ld--&gt; registers --rescale/TMEM store--&gt; O in TMEM
+at the end: O in TMEM --tcgen05.ld--&gt; registers --normalize/cast--&gt; O in SMEM --TMA store--&gt; O in GMEM
+</code></pre>
+<p>QKᵀ MMA 仅读取 Q 与 K 并产出 <code>S</code>。随后 Softmax 从 TMEM 加载 <code>S</code>，在寄存器中计算 <code>P</code>，再将 <code>P</code> 存回 TMEM。PV MMA 将该 <code>P</code> 与 SMEM 中的 V 结合，更新 TMEM 中的 <code>O</code>。后续 K/V 块可能需要先对已有 <code>O</code> 进行重缩放；全部块处理完毕后，收尾阶段（epilogue）执行归一化并写回最终结果。</p>
+<p>下表将这些数据通路映射到具体的 TIRx 原语与硬件指令：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>Tile 搬运或计算</th>
+<th>TIRx 原语</th>
+<th>硬件通路</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>加载 Q/K/V</td>
+<td>GMEM Tile -&gt; SMEM Tile</td>
+<td><code>Tx.apply(T.ptx[&quot;cp.async.bulk.tensor.4d.shared::cta.global.tile.mbarrier::complete_tx::bytes&quot;], ...)</code></td>
+<td>TMA load</td>
+</tr>
+<tr>
+<td>QKᵀ MMA</td>
+<td>SMEM 中的 Q 与 K -&gt; TMEM 中的分数 Tile <code>S</code></td>
+<td><code>Tx.apply(T.ptx[&quot;tcgen05.mma.cta_group::1.kind::f16&quot;], ...)</code></td>
+<td><code>tcgen05.mma</code></td>
+</tr>
+<tr>
+<td>Softmax 读取</td>
+<td>TMEM 中的 <code>S</code> -&gt; Warpgroup 寄存器 Tile</td>
+<td><code>Tx.apply(T.ptx[&quot;tcgen05.ld.sync.aligned.32x32b.x32.b32&quot;], ...)</code></td>
+<td><code>tcgen05.ld</code></td>
+</tr>
+<tr>
+<td>Softmax 写入</td>
+<td>寄存器中的未归一化权重 Tile <code>P</code> -&gt; fp16 TMEM 视图</td>
+<td><code>Tx.apply(T.ptx[&quot;tcgen05.st.sync.aligned.32x32b.x16.b32&quot;], ...)</code></td>
+<td>TMEM store，随后执行 <code>tcgen05.wait::st</code></td>
+</tr>
+<tr>
+<td>PV MMA</td>
+<td>TMEM 中的 <code>P</code> 与 SMEM 中的 V -&gt; TMEM 中的输出累加器 <code>O</code></td>
+<td><code>Tx.apply(T.ptx[&quot;tcgen05.mma.cta_group::1.kind::f16&quot;], ...)</code></td>
+<td>带 TMEM 操作数的 <code>tcgen05.mma</code></td>
+</tr>
+<tr>
+<td>校正（Correction）</td>
+<td>TMEM 中的 <code>O</code> -&gt; 寄存器 -&gt; TMEM 中的 <code>O</code></td>
+<td>TMEM 回读、寄存器乘法、TMEM 存储</td>
+<td><code>tcgen05.ld</code> / TMEM store</td>
+</tr>
+<tr>
+<td>收尾（Epilogue）</td>
+<td>TMEM 中最终的 <code>O</code> -&gt; 寄存器 -&gt; SMEM -&gt; GMEM</td>
+<td>TMEM 回读、<code>Tx.apply</code>、TMA store</td>
+<td><code>tcgen05.ld</code> + TMA store</td>
+</tr>
+</tbody>
+</table></div>
+<p>与 GEMM 相比，FA4 在两次 MMA 之间插入了 Softmax：<code>S</code> 必须从 TMEM 读入寄存器，再把 <code>P</code> 写回 TMEM。若指数参考基准发生变化，还会额外引入一轮针对 <code>O</code> 的 TMEM -&gt; 寄存器 -&gt; TMEM 往返重缩放。后文介绍的布局与 Barrier 机制正是为了保证这些访问严格按所需顺序发生。</p>
+<h2 id="warp-角色与作用域">Warp 角色与作用域</h2>
+<p>数据通路明确之后，下一步是将每个阶段分配给特定的线程集合。一个 CTA 包含四个 Warpgroup，每个 Warpgroup 由 4 个 Warp（128 个线程）组成，共计 512 个线程。我们将 0 号至 3 号 Warpgroup 简记为 WG0 至 WG3。</p>
+<p>内核同时保持两个 Q Tile 在途（in flight）。每个 Tile 使用一个可复用槽位，包含 SMEM 中的一块 Q 缓冲区、TMEM 中对应的 <code>S</code>、<code>P</code>、<code>O</code> 区域，以及保护这些数据的 Barrier。代码将这些槽位称为 Q 阶段（Q stages），编号为 stage 0 与 stage 1。WG0 负责 stage 0 的 Softmax，WG1 负责 stage 1 的 Softmax，WG3 负责为两个阶段发射 TMA 与 MMA 指令，WG2 则处理两个阶段的校正以及非因果路径上的收尾工作。</p>
+<p>“校正（Correction）”即前文推导的对 <code>O</code> 的重缩放。当指数参考基准改变时，WG2 按需将 TMEM 中已有的 <code>O</code> 乘以 <code>acc_scale</code>。在非因果路径上，所有 K/V 块处理完毕后，WG2 还会将 <code>O</code> 除以 <code>row_sum</code>、转换输出数据类型，并写入 SMEM 暂存缓冲区以供 TMA 存储到 GMEM。</p>
+<p>在下文重点追踪的非因果路径中，四个 Warpgroup 的分工如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>归属者</th>
+<th>角色</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>WG3，warp 1</td>
+<td>TMA load</td>
+<td>将 Q、K、V Tile 从 GMEM 加载到 SMEM</td>
+</tr>
+<tr>
+<td>WG3，warp 0</td>
+<td>MMA</td>
+<td>发射 QKᵀ MMA 与 PV MMA</td>
+</tr>
+<tr>
+<td>WG3，warp 2</td>
+<td>TMA store</td>
+<td>将最终 O Tile 从 SMEM 存回 GMEM</td>
+</tr>
+<tr>
+<td>WG0</td>
+<td>Q stage 0 的 Softmax</td>
+<td>从 TMEM 读取 S、计算 P、将 P 写回 TMEM</td>
+</tr>
+<tr>
+<td>WG1</td>
+<td>Q stage 1 的 Softmax</td>
+<td>为第二个 Q 流水线阶段执行相同工作</td>
+</tr>
+<tr>
+<td>WG2</td>
+<td>校正与收尾</td>
+<td>按需重缩放 TMEM 中的 <code>O</code>；最终归一化并转换结果，写入 SMEM 暂存缓冲区</td>
+</tr>
+</tbody>
+</table></div>
+<p>因果特化版本会将最终收尾阶段（epilogue）移至 WG0/WG1 在完成 Softmax 之后自行执行；WG2 仍然承担校正任务，但省去了最后一次 <code>row_sum</code> 的邮箱往返传递。</p>
+<p>代码通过两个线程坐标选择每个线程的角色：</p>
+<pre><code class="hljs language-python">wg_id = T.cuda.warpgroup_id()
+warp_id = T.cuda.warp_in_warpgroup()
+</code></pre>
+<p><code>wg_id</code> 与 <code>warp_id</code> 的取值范围均为 0 到 3。前者标识线程所属的 Warpgroup，后者标识该线程在 Warpgroup 内的 Warp 编号。内核依据这两个值分支进入对应角色。</p>
+<p>WG3 负责发射异步硬件指令：warp 1 发射 TMA load，warp 0 发射 QKᵀ 与 PV MMA，warp 2 发射 TMA store。对应 Warp 中仅由一个当选线程（elected lane）提交每次操作，实际的数据搬运或矩阵计算由 TMA 引擎或 Tensor Core 执行。WG0 与 WG1 各自使用完整的 128 线程 Warpgroup 执行对应 Q 阶段的 Softmax。WG2 同样以 Warpgroup 作用域运行，负责 <code>O</code> 的校正以及非因果路径下的最终收尾。</p>
+<h3 id="在角色间重分配寄存器">在角色间重分配寄存器</h3>
+<p>Warp 特化划分的不只是计算任务，还允许内核将寄存器容量集中分配给真正需要大寄存器文件的角色。WG3 主要发射 TMA 与 MMA 指令，并不保留大型中间 Tile；相比之下，WG0 与 WG1 要求每个线程在寄存器中常驻一整行 128 个 fp32 分数以及 Softmax 临时变量。如果为 CTA 内的全部 512 个线程都按这一最坏情况预留寄存器，将会超出 SM 可用的寄存器总量。</p>
+<p>因此，内核使用 <code>setmaxnreg</code> 为不同角色动态调整每线程寄存器上限：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> wg_id == <span class="hljs-number">3</span>:
+    T.ptx.setmaxnreg.dec.sync.aligned.u32(<span class="hljs-number">48</span>)        <span class="hljs-comment"># WG3 releases excess registers</span>
+<span class="hljs-keyword">elif</span> wg_id &lt; <span class="hljs-number">2</span>:
+    T.ptx.setmaxnreg.inc.sync.aligned.u32(<span class="hljs-number">200</span>)        <span class="hljs-comment"># WG0/WG1 acquire registers for softmax</span>
+<span class="hljs-keyword">elif</span> wg_id == <span class="hljs-number">2</span>:
+    T.ptx.setmaxnreg.dec.sync.aligned.u32(<span class="hljs-number">64</span>)        <span class="hljs-comment"># WG2 performs correction / non-causal epilogue</span>
+    ...
+</code></pre>
+<p>在这一配置下，每线程寄存器上限分别为：WG0 与 WG1 各 200 个，WG2 为 64 个，WG3 为 48 个。四个 128 线程的 Warpgroup 合计占用：</p>
+<pre><code class="hljs language-text">128 × (200 + 200 + 64 + 48) = 65,536 32-bit registers
+</code></pre>
+<p>这一重分配让 Softmax 线程获得了足以容纳整行分数的寄存器空间，而不必为 WG3 中的指令发射线程浪费同样庞大的寄存器配额。</p>
+<h3 id="论文与当前-tirx-kernel-的差异">论文与当前 TIRx Kernel 的差异</h3>
+<p>本章遵循 <code>flash_attention4_tileop.py</code> 中的默认执行路径。它采用了论文提出的整体 FA4 流水线，但有两处实现选择有所不同。</p>
+<p>第一，论文会将 WG0 与 WG1 的指数密集计算区间错开，以避免两个 Softmax Warpgroup 在同一时刻争抢硬件指数单元。当前实现虽然保留了 <code>bar_s0_s1_sequence</code> 及相应的同步分支，但默认设置 <code>USE_S0_S1_BARRIER=False</code>，因此本章描述的默认路径未启用该顺序约束。</p>
+<p>第二，论文利用原本空闲的 TMEM 空间来传递校正所需的统计量；而当前 TIRx 实现改为将逐行的 <code>acc_scale</code> 值写入 SMEM 缓冲区 <code>sScale</code>，借助硬件命名 Barrier（named barrier）通知数据就绪，再通过 <code>softmax_corr.empty</code> 将可复用槽位归还给 Softmax Warpgroup。在非因果路径中，同一套机制还用于传递最终的 <code>row_sum</code>；因果路径则在 WG0/WG1 内直接完成收尾。后文所述的“邮箱（mailbox）”即指这一 TIRx 特有的 SMEM 通信路径，而非论文中的 TMEM 通信路径。</p>
+<h2 id="代码阅读约定">代码阅读约定</h2>
+<p>本章采用原生 TVMScript 与 CUDA Tile 指令来阐述 FA4 流水线，完整代码可参阅 <a href="https://github.com/mlc-ai/TIRx-kernels/blob/main/tirx_kernels/ported/flashattention/flash_attention4_tileop.py">完整参考实现</a>。下文节选的代码引用了外围内核中定义的形状、阶段索引与相位变量。除非特别指出因果模式的差异，详细的交接分析与时间线追踪均以验证示例所采用的非因果配置为准。指令视图所需的形状常量在 <code>@T.function</code> 之前的 Python 工厂函数中预先计算。下表汇总了后文反复出现但并非字面自明的标识符：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>名称</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>q_stage</code>、<code>i_q</code></td>
+<td>当前 Q 流水线阶段（0 或 1）；在 WG0/WG1 的 Softmax 分支内，<code>wg_id</code> 即为同一阶段索引</td>
+</tr>
+<tr>
+<td><code>MMA_N</code></td>
+<td>分数 Tile 与 TMEM 区域的基础宽度，当前为 128 列</td>
+</tr>
+<tr>
+<td><code>MMA_K</code>、<code>K_SPLIT</code></td>
+<td>PV MMA 的每个内层 K 步长消耗 16 个位置；<code>K_SPLIT = (4 if is_causal else 6) * MMA_K</code>，对应因果模式 64+64、非因果模式 96+32 的拆分</td>
+</tr>
+<tr>
+<td><code>should_accumulate</code></td>
+<td>当前 PV MMA 是直接初始化 <code>O</code>，还是累加到已有 <code>O</code> 上</td>
+</tr>
+<tr>
+<td><code>phase_tmem</code></td>
+<td>当前 <code>P</code> 与 <code>O</code> 迭代中相关 Barrier 期望的相位奇偶值</td>
+</tr>
+<tr>
+<td><code>should_rescale</code></td>
+<td>逐行标志位，指示下一次 PV MMA 之前旧的 <code>O</code> 是否需要重缩放</td>
+</tr>
+<tr>
+<td><code>rescale_threshold</code></td>
+<td>延迟更新指数参考基准的阈值，当前为 8.0</td>
+</tr>
+<tr>
+<td><code>scale_log2</code></td>
+<td>base-2 指数求值用的 Softmax 缩放因子，<code>log2(e)/sqrt(d)</code></td>
+</tr>
+<tr>
+<td><code>acc_scale</code></td>
+<td>由 Softmax 计算的逐行缩放因子，用于两处：Softmax 在本地用它更新旧 <code>row_sum</code>，WG2 接收后用它重缩放 TMEM 中的旧 <code>O</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="barrier-角色与完成条件">Barrier 角色与完成条件</h3>
+<p>FA4 流水线维护了若干相互独立的交接状态：Q 与 K/V 的 SMEM 阶段在 TMA 与 MMA 之间交接；S、P、O 的 TMEM 槽位在 Tensor Core、Softmax 与校正角色之间交接；Softmax 与 WG2 复用一个邮箱；收尾阶段与 TMA store 复用 <code>O_smem</code>。由于不同角色在不同时刻完成各自事件，且每个事件保护不同的存储区域，内核对它们分别进行跟踪。</p>
+<p>当存储空间被循环复用时，交接通常需要双向配对：<code>full</code> 或 <code>ready</code> 表示生产者已写好数据、消费者可以读取；<code>empty</code> 表示消费者已读取完毕、生产者可以覆写该存储。下方各 Barrier 正用于记录这些数据就绪与资源归还事件。</p>
+<p>Barrier 的初始化计数并不总是线程数。普通 <code>MBarrier</code> 统计显式到达（arrive）次数，仅当 128 线程 Warpgroup 中每个线程各执行一次 <code>arrive</code> 时其计数才为 128。<code>TMABar</code> 等待一次生产者到达以及注册的传输字节数归零。<code>TCGen05Bar</code> 等待由 <code>tcgen05.commit</code> 绑定的单次 Tensor Core 完成通知。</p>
+<p>在当前实现中，<code>q_load.full</code> 与 <code>kv_load.full</code> 使用 <code>TMABar</code>；<code>q_load.empty</code>、<code>kv_load.empty</code>、<code>s_ready</code> 与 <code>o_ready</code> 使用 <code>TCGen05Bar</code>；其余分阶段 Barrier 使用普通 <code>MBarrier</code>。Softmax 到 WG2 的统计量就绪边则改用硬件命名 Barrier。下表列出了每个 Barrier 槽位单个相位的完成条件。Q 流水线有 2 个槽位，K/V 流水线有 3 个槽位，表中其余分阶段 Barrier 各有 2 个槽位。</p>
+<p>对于 <code>TCGen05Bar</code>，下表描述的是该 Barrier 的逻辑契约——即它保护哪份数据、完成后哪个角色可以推进。实际的 <code>tcgen05.commit</code> 会使该 Barrier 跟踪同一发射线程此前提交的相关异步 <code>tcgen05</code> 操作，未必仅局限于表中点名的单次 MMA。因此，表中 QKᵀ/PV MMA 标签应理解为与该交接相关的最后一次结果写入或最后一次使用，而底层硬件完成依赖可能更为保守。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Barrier</th>
+<th>参与通知的线程</th>
+<th>单个相位的完成条件</th>
+<th>完成后安全的操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>q_load.full</code></td>
+<td>1 个当选的 TMA-load 线程</td>
+<td>该线程报告 1 次到达；随后 TMA 完成 <code>CTA_GROUP * BLK_M * HEAD_DIM * 2</code> 字节的 Q 传输</td>
+<td>QKᵀ MMA 可读取该 Q SMEM Tile</td>
+</tr>
+<tr>
+<td><code>q_load.empty</code></td>
+<td>1 个当选的 MMA 线程</td>
+<td>该线程提交完成通知；仍在读取该 Q 阶段的 QKᵀ MMA 完成后由 Tensor Core 更新 Barrier</td>
+<td>TMA 可用下一个查询 Tile 覆写该阶段</td>
+</tr>
+<tr>
+<td><code>kv_load.full</code></td>
+<td>1 个当选的 TMA-load 线程</td>
+<td>该线程报告 1 次到达；随后 TMA 完成 <code>CTA_GROUP * BLK_N * HEAD_DIM * 2</code> 字节的 K 或 V 传输</td>
+<td>QKᵀ 或 PV MMA 可读取当前 K/V SMEM Tile</td>
+</tr>
+<tr>
+<td><code>kv_load.empty</code></td>
+<td>1 个当选的 MMA 线程</td>
+<td>该线程提交完成通知；读取该阶段的两次 MMA 均完成后由 Tensor Core 更新 Barrier</td>
+<td>TMA 可复用该 K/V 阶段</td>
+</tr>
+<tr>
+<td><code>s_ready</code></td>
+<td>1 个当选的 MMA 线程</td>
+<td>QKᵀ MMA 完成后 Tensor Core 报告 1 次通知</td>
+<td>Softmax 可读取 S TMEM Tile</td>
+</tr>
+<tr>
+<td><code>p_o_rescale</code></td>
+<td>128 个 Softmax 线程 + 128 个 WG2 线程</td>
+<td>两组线程共报告 256 次到达</td>
+<td>第一段 PV MMA 可读取 <code>P[:, 0:K_SPLIT]</code> 并初始化或累加到 O</td>
+</tr>
+<tr>
+<td><code>p_ready_2</code></td>
+<td>Softmax Warpgroup 中的 128 个线程</td>
+<td>该 Warpgroup 报告 128 次到达</td>
+<td>第二段 PV MMA 可读取 <code>P[:, K_SPLIT:128]</code></td>
+</tr>
+<tr>
+<td><code>o_ready</code></td>
+<td>1 个当选的 MMA 线程</td>
+<td>最终 PV MMA 分段完成后 Tensor Core 报告 1 次通知</td>
+<td>收尾阶段（epilogue）可读取最终 O 累加器</td>
+</tr>
+<tr>
+<td>统计量命名 Barrier（statistics named barrier）</td>
+<td>1 个 Softmax Warpgroup 与 WG2 配对（当 <code>GQA_RATIO=1</code> 时为对应 Warp 两两配对）</td>
+<td>Softmax 执行 <code>T.ptx.bar.arrive</code>；WG2 以 <code>T.ptx.bar.sync</code> 汇合</td>
+<td>WG2 可从邮箱读取 <code>acc_scale</code> 或非因果路径的最终 <code>row_sum</code></td>
+</tr>
+<tr>
+<td><code>softmax_corr.empty</code></td>
+<td>WG2 中的 128 个线程</td>
+<td>WG2 报告 128 次到达</td>
+<td>Softmax 可推进并复用邮箱</td>
+</tr>
+<tr>
+<td><code>corr_epi.full</code></td>
+<td>WG2 中的 128 个线程</td>
+<td>WG2 报告 128 次到达</td>
+<td>TMA-store Warp 可读取已写好的 <code>O_smem</code> Tile</td>
+</tr>
+<tr>
+<td><code>corr_epi.empty</code></td>
+<td>TMA-store Warp 中的 32 个线程</td>
+<td>等待 TMA store 完成后，该 Warp 报告 32 次到达</td>
+<td>收尾阶段可复用该 <code>O_smem</code> 阶段</td>
+</tr>
+</tbody>
+</table></div>
+<p>表中的每个计数均针对单个槽位在当前相位下的要求。多个槽位为不同流水线阶段维护各自独立的 Barrier 状态，并不会将期望到达次数倍增。后文将在具体的 <code>wait</code> 与 <code>arrive</code> 位置逐一回顾这些 Barrier。</p>
+<h2 id="qkᵀ-mma-与-pv-mma">QKᵀ MMA 与 PV MMA</h2>
+<p>对于固定的 Q 阶段，内核逐一处理流式传入的 K/V 块。每个块依次经历三个步骤：</p>
+<pre><code class="hljs language-text">Q, K -&gt; QKᵀ MMA -&gt; S
+S    -&gt; softmax   -&gt; P
+P, V -&gt; PV MMA -&gt; O
+</code></pre>
+<p>QKᵀ MMA 首先生成当前块的注意力分数 <code>S</code>。Softmax 将 <code>S</code> 转化为未归一化权重 <code>P</code>，随后 PV MMA 计算 <code>P @ V</code>。第一个 K/V 块初始化 <code>O</code>，后续块则累加到同一个 <code>O</code> Tile 上。全部块处理完成后，收尾阶段将 <code>O</code> 除以 <code>row_sum</code> 产出最终结果。</p>
+<p>接下来的小节按顺序剖析这三个步骤。对于每项 Tile 操作，我们都会明确：由哪些线程执行、操作数与结果的内存布局如何、硬件分发选择哪条通路，以及由哪个 Barrier 将结果交接给下一角色。</p>
+<p>代码中以 <code>S_region</code>、<code>P_region</code> 与 <code>O_region</code> 命名同一块 TMEM 分配上的不同视图，分别承载这三类 Tile。<code>q_stage</code> 与 <code>i_q</code> 都表示当前 Q 阶段，取值为 0 或 1。<code>S_region[q_stage, :, :]</code> 选中分数 Tile，<code>P_region[q_stage, 1, :, :]</code> 选中其 fp16 权重 Tile，而 <code>O_region[SMEM_PIPE_DEPTH_Q + q_stage, :, :]</code> 选中其输出累加器。后文“TMEM 布局与复用”一节将解释其中额外的索引维度及对应的物理列范围。</p>
+<h3 id="qkᵀ-mma">QKᵀ MMA</h3>
+<p>对于当前 Q 阶段与 K 块，QKᵀ MMA 计算：</p>
+<p>\[S = Q_{\text{block}}K_{\text{block}}^{\top}\]</p>
+<p><code>Q_block</code> 与 <code>K_block</code> 的形状均为 <code>128 x HEAD_DIM</code>。对 <code>K_block</code> 转置后，Q 的每一行与 K 的全部 128 行做点积，生成形状为 <code>128 x 128</code> 的分数 Tile：行对应查询，列对应当前 K 块中的键。结果写入 <code>S_region[q_stage, :, :]</code>；<code>MMA_N=128</code> 即该分数 Tile 的宽度。</p>
+<pre><code class="hljs language-python">Q_tile = T.decl_tensor(Q_smem.ptr_to([q_stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+    (BLK_M, HEAD_DIM), <span class="hljs-string">&quot;float16&quot;</span>, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+    layout=mma_shared_layout(<span class="hljs-string">&quot;float16&quot;</span>, <span class="hljs-number">3</span>, (BLK_M, HEAD_DIM)))])
+K_tile = T.decl_tensor(K_smem.ptr_to([kv_stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+    (BLK_N, HEAD_DIM), <span class="hljs-string">&quot;float16&quot;</span>, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+    layout=mma_shared_layout(<span class="hljs-string">&quot;float16&quot;</span>, <span class="hljs-number">3</span>, (BLK_N, HEAD_DIM)))])
+T.ptx.tcgen05.fence__after_thread_sync()
+<span class="hljs-keyword">if</span> T.cuda.elect_sync():
+    Tx.apply(
+        T.ptx[<span class="hljs-string">&quot;tcgen05.mma.cta_group::1.kind::f16&quot;</span>],
+        S_region.sub[q_stage, :, :].rearrange(<span class="hljs-string">&quot;(mr m) (nr n) -&gt; mr nr m n&quot;</span>, m=<span class="hljs-number">128</span>, n=<span class="hljs-number">128</span>),
+        Q_tile.rearrange(<span class="hljs-string">&quot;(mr m) (kr k) -&gt; mr kr m k&quot;</span>, m=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+        K_tile.rearrange(<span class="hljs-string">&quot;(nr n) (kr k) -&gt; nr kr n k&quot;</span>, n=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+        instruction_shape=(<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>), accum=<span class="hljs-literal">False</span>,
+    )
+    s_ready.arrive(q_stage)
+</code></pre>
+<blockquote>
+<p><strong>Tile 原语：QKᵀ MMA</strong></p>
+<ul>
+<li>作用域：WG3 warp 0 执行 Warp 级 Tile 操作；1 个当选线程提交完成通知。</li>
+<li>布局：SMEM 中的 Q、K → TMEM 中的 <code>S</code>（<code>S_region[q_stage, :, :]</code>）。</li>
+<li>分发通路：<code>tcgen05</code>。</li>
+<li>交接：<code>s_ready</code>（→ Softmax）。</li>
+</ul>
+</blockquote>
+<p><code>s_ready</code> 是一个跟踪 Tensor Core 完成状态的 <code>TCGen05Bar</code>。此处 <code>s_ready.arrive(q_stage)</code> 会发射一条 <code>tcgen05.commit</code> 指令，将此前发射的 QKᵀ MMA 与当前阶段的 Barrier 绑定起来。仅有 1 个当选线程负责发射该 commit。硬件仅在 Tensor Core 彻底写完 <code>S</code> 后才会报告完成，因此 Softmax Warpgroup 只需等待 <code>s_ready</code> 即可安全读取 <code>S_region[q_stage, :, :]</code>。</p>
+<h3 id="两次-mma-之间的-softmax">两次 MMA 之间的 Softmax</h3>
+<p>Softmax 位于两次 MMA 之间，将分数 Tile <code>S</code> 转化为未归一化注意力权重 Tile <code>P</code>。同样可以从四个维度分析：</p>
+<blockquote>
+<p><strong>Tile 原语：Softmax</strong></p>
+<ul>
+<li>作用域：WG0（Q stage 0）/ WG1（Q stage 1），完整 Warpgroup。</li>
+<li>布局：TMEM 中的 <code>S</code> → 寄存器 → fp16 TMEM 中的 <code>P</code>（<code>P_region[wg_id, 1, :, :]</code>）。</li>
+<li>分发通路：<code>tcgen05.ld</code> 读取 <code>S</code>，寄存器内执行逐行 Softmax，<code>tcgen05.st</code> 写回 <code>P</code>。</li>
+<li>交接：等待 <code>s_ready</code>；通过 <code>p_o_rescale</code> 报告前 <code>K_SPLIT</code> 列就绪，再通过 <code>p_ready_2</code> 报告其余列就绪。</li>
+</ul>
+</blockquote>
+<p>每个分数 Tile 有 128 行，而每个 Softmax Warpgroup 恰好有 128 个线程，因此内核将逻辑第 <code>r</code> 行直接指派给第 <code>r</code> 号线程。寄存器视图的 <code>TileLayout</code> 编码了这一映射：每个线程最终独自处理一行 128 个分数。</p>
+<p>每个线程在名为 <code>s_chunk_buf</code>、长度为 128 的 fp32 寄存器缓冲区中保存一整行数据。前文为 WG0 与 WG1 分配 200 寄存器上限，主要就是为了容纳这块缓冲区以及其余 Softmax 临时变量。WG0 或 WG1 等到 <code>s_ready</code> 之后，通过四次 32 列的 <code>tcgen05.ld</code> 操作而非一次整行加载来填充该缓冲区：</p>
+<pre><code class="hljs language-python">s_chunk = T.decl_tensor(s_chunk_buf.data, ty_args=[T.Tensor(
+    (<span class="hljs-number">128</span>, BLK_N), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;local&quot;</span>,
+    layout=TileLayout(S[(<span class="hljs-number">128</span>, BLK_N):(<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)]))])
+T.ptx.tcgen05.fence__after_thread_sync()
+<span class="hljs-keyword">for</span> chunk_idx <span class="hljs-keyword">in</span> T.unroll(BLK_N // SOFTMAX_LD_CHUNK):
+    start = chunk_idx * SOFTMAX_LD_CHUNK
+    Tx.apply(
+        T.ptx[<span class="hljs-string">&quot;tcgen05.ld.sync.aligned.32x32b.x32.b32&quot;</span>],
+        s_chunk.sub[:, start:start + SOFTMAX_LD_CHUNK].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, SOFTMAX_LD_CHUNK),
+        S_region.sub[wg_id, :, start:start + SOFTMAX_LD_CHUNK].view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, SOFTMAX_LD_CHUNK),
+        scope=<span class="hljs-string">&quot;warpgroup&quot;</span>,
+    )
+T.ptx.tcgen05.wait__ld.sync.aligned()
+</code></pre>
+<p>此处 <code>SOFTMAX_LD_CHUNK=32</code>。被分片的是 TMEM 加载操作，而不是 Softmax 计算本身。当前实现以四个 32 值片段读入整行，以控制单条 Tile 指令所涉及的寄存器元组规模。四次加载全部完成后，全部 128 个分数均驻留在各线程寄存器中。这只是当前内核选取的加载粒度，Softmax 依然针对完整一行进行计算。随后每个线程依次完成：</p>
+<ol>
+<li>求当前 128 个分数的最大值，结合已保存的 <code>row_max</code> 决定新的指数参考基准与 <code>acc_scale</code>；</li>
+<li>计算该行的各个 $p_{ij}$ 值，并将 fp32 结果转为 fp16 以构造 <code>P</code>；</li>
+<li>对这些 $p_{ij}$ 求和以更新 <code>row_sum</code>。</li>
+</ol>
+<p>下方代码节选省略了性能剖析与可选的 WG0/WG1 顺序 Barrier，保留了核心计算逻辑。首先选定新参考基准，并用阈值判断是否需要重缩放旧的 <code>O</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> T.constexpr(is_first):
+    tile_max[<span class="hljs-number">0</span>] = T.float32(-<span class="hljs-built_in">float</span>(<span class="hljs-string">&quot;inf&quot;</span>))
+    <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> T.unroll(BLK_N):
+        tile_max[<span class="hljs-number">0</span>] = T.<span class="hljs-built_in">max</span>(tile_max[<span class="hljs-number">0</span>], s_chunk_buf[j])
+<span class="hljs-keyword">else</span>:
+    row_max_old = row_max[<span class="hljs-number">0</span>]
+    tile_max[<span class="hljs-number">0</span>] = row_max_old
+    <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> T.unroll(BLK_N):
+        tile_max[<span class="hljs-number">0</span>] = T.<span class="hljs-built_in">max</span>(tile_max[<span class="hljs-number">0</span>], s_chunk_buf[j])
+
+row_max_new = tile_max[<span class="hljs-number">0</span>]
+row_max_safe = T.if_then_else(tile_max[<span class="hljs-number">0</span>] == -<span class="hljs-built_in">float</span>(<span class="hljs-string">&quot;inf&quot;</span>), <span class="hljs-number">0.0</span>, tile_max[<span class="hljs-number">0</span>])
+<span class="hljs-keyword">if</span> T.constexpr(is_first):
+    acc_scale = T.float32(<span class="hljs-number">1.0</span>)
+<span class="hljs-keyword">else</span>:
+    acc_scale_ = (row_max_old - row_max_safe) * scale_log2
+    <span class="hljs-keyword">if</span> acc_scale_ &gt;= -rescale_threshold:
+        row_max_new = row_max_old
+        row_max_safe = row_max_old
+        acc_scale = T.float32(<span class="hljs-number">1.0</span>)
+    <span class="hljs-keyword">else</span>:
+        acc_scale = T.exp2(acc_scale_)
+row_max[<span class="hljs-number">0</span>] = row_max_new
+</code></pre>
+<p>接着将分数转换为 base-2 指数自变量，计算 fp32 权重，并强制转换为供 PV MMA 消费的 fp16 格式 <code>P</code>。实现中会在硬件 <code>exp2</code> 与 <code>ex2_emulation_tile</code> 之间进行分流：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> T.unroll(BLK_N):
+    T.ptx.fma.rn.f32(s_chunk_buf[j], s_chunk_buf[j], T.float32(scale_log2), -row_max_safe * scale_log2)
+<span class="hljs-keyword">for</span> frag_idx <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">4</span>):
+    s_chunk_local = s_chunk_buf
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> T.unroll(BLK_N // <span class="hljs-number">4</span> // <span class="hljs-number">2</span>):
+        idx = T.meta_var(frag_idx * BLK_N // <span class="hljs-number">4</span> + <span class="hljs-number">2</span> * i)
+        emu_pairs = T.meta_var(EMU_PAIRS_CAUSAL <span class="hljs-keyword">if</span> is_causal <span class="hljs-keyword">else</span> EMU_PAIRS_NC)
+        emu_start = T.meta_var(EMU_START_CAUSAL <span class="hljs-keyword">if</span> is_causal <span class="hljs-keyword">else</span> EMU_START_NC)
+        <span class="hljs-keyword">if</span> (i * <span class="hljs-number">2</span> % <span class="hljs-number">16</span> &lt; <span class="hljs-number">16</span> - <span class="hljs-number">2</span> * emu_pairs <span class="hljs-keyword">or</span> frag_idx &gt;= <span class="hljs-number">3</span>
+                <span class="hljs-keyword">or</span> frag_idx &lt; emu_start <span class="hljs-keyword">or</span> apply_mask):
+            s_chunk_local[idx] = T.exp2(s_chunk_local[idx])
+            s_chunk_local[idx + <span class="hljs-number">1</span>] = T.exp2(s_chunk_local[idx + <span class="hljs-number">1</span>])
+        <span class="hljs-keyword">else</span>:
+            ex2_emulation_tile(s_chunk_local, idx, <span class="hljs-number">2</span>)
+    <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> T.unroll(BLK_N // <span class="hljs-number">4</span>):
+        col = frag_idx * BLK_N // <span class="hljs-number">4</span> + j
+        p_chunk_buf[col] = T.float16(s_chunk_buf[col])
+</code></pre>
+<p>随后 Softmax 以四个 32 列分片将 <code>P</code> 写回 TMEM。因果特化版本先交接前两个分片，非因果特化版本先交接前三个分片。等待第一批写回完成后，向 Barrier 报告前 <code>K_SPLIT</code> 列已就绪：</p>
+<pre><code class="hljs language-python">p_chunk = T.decl_tensor(p_chunk_buf.data, ty_args=[T.Tensor(
+    (<span class="hljs-number">128</span>, BLK_N), <span class="hljs-string">&quot;float16&quot;</span>, scope=<span class="hljs-string">&quot;local&quot;</span>,
+    layout=TileLayout(S[(<span class="hljs-number">128</span>, BLK_N):(<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)]))])
+<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> T.unroll(P_SPLIT_Q):
+    Tx.apply(
+        T.ptx[<span class="hljs-string">&quot;tcgen05.st.sync.aligned.32x32b.x16.b32&quot;</span>],
+        P_region.sub[wg_id, <span class="hljs-number">1</span>, :, i * (BLK_N // <span class="hljs-number">4</span>):(i + <span class="hljs-number">1</span>) * (BLK_N // <span class="hljs-number">4</span>)].view(<span class="hljs-string">&quot;uint32&quot;</span>).view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">16</span>),
+        p_chunk.sub[:, i * (BLK_N // <span class="hljs-number">4</span>):(i + <span class="hljs-number">1</span>) * (BLK_N // <span class="hljs-number">4</span>)].view(<span class="hljs-string">&quot;uint32&quot;</span>).view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">16</span>),
+        scope=<span class="hljs-string">&quot;warpgroup&quot;</span>,
+    )
+T.ptx.tcgen05.wait__st.sync.aligned()
+p_o_rescale.arrive(wg_id)
+
+<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">4</span> - P_SPLIT_Q):
+    Tx.apply(
+        T.ptx[<span class="hljs-string">&quot;tcgen05.st.sync.aligned.32x32b.x16.b32&quot;</span>],
+        P_region.sub[wg_id, <span class="hljs-number">1</span>, :, (P_SPLIT_Q + i) * (BLK_N // <span class="hljs-number">4</span>):(P_SPLIT_Q + i + <span class="hljs-number">1</span>) * (BLK_N // <span class="hljs-number">4</span>)].view(<span class="hljs-string">&quot;uint32&quot;</span>).view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">16</span>),
+        p_chunk.sub[:, (P_SPLIT_Q + i) * (BLK_N // <span class="hljs-number">4</span>):(P_SPLIT_Q + i + <span class="hljs-number">1</span>) * (BLK_N // <span class="hljs-number">4</span>)].view(<span class="hljs-string">&quot;uint32&quot;</span>).view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, <span class="hljs-number">16</span>),
+        scope=<span class="hljs-string">&quot;warpgroup&quot;</span>,
+    )
+T.ptx.tcgen05.wait__st.sync.aligned()
+p_ready_2.arrive(wg_id)
+</code></pre>
+<p>fp32 精度的 <code>P</code> 值仍保留在 <code>s_chunk_buf</code> 中。待 WG2 消费完 <code>acc_scale</code> 并归还邮箱槽位后，Softmax Warpgroup 使用这些值更新分母：</p>
+<pre><code class="hljs language-python">softmax_corr.empty.wait(wg_id, phase_q)
+phase_q ^= <span class="hljs-number">1</span>
+<span class="hljs-keyword">if</span> T.constexpr(is_first):
+    row_sum[<span class="hljs-number">0</span>] = T.float32(<span class="hljs-number">0.0</span>)
+    <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> T.unroll(BLK_N):
+        row_sum[<span class="hljs-number">0</span>] += s_chunk_buf[j]
+<span class="hljs-keyword">else</span>:
+    row_sum[<span class="hljs-number">0</span>] = row_sum[<span class="hljs-number">0</span>] * acc_scale
+    <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> T.unroll(BLK_N):
+        row_sum[<span class="hljs-number">0</span>] += s_chunk_buf[j]
+</code></pre>
+<p>第一段 PV MMA 需要读取 <code>P[:, 0:K_SPLIT]</code> 并更新 <code>O</code>，因此必须同时等待两个独立条件：Softmax 已将该段 <code>P</code> 写入 TMEM，且 WG2 已使 <code>O</code> 处于可初始化或可累加状态。<code>p_o_rescale</code> 将这两个完成信号合二为一。其余列则通过独立的 <code>p_ready_2</code> 交接，使第一段 MMA 无需等待最后的 TMEM 存储完成。</p>
+<p>既然 <code>P</code> 刚刚在寄存器中算出来，为何还要写回 TMEM？在该内核中，PV MMA 要求其左操作数 <code>P</code> 处于 MMA 可直接读取的 TMEM 布局中，而无法直接消费分散在 Softmax 各线程私有寄存器里的值。<code>P_region</code> 是同一块物理 TMEM 分配上的 fp16 视图，将 <code>P</code> 写入其中即可把逐线程算出的 Softmax 结果转换成下一次 MMA 所需的矩阵操作数。</p>
+<h3 id="pv-mma">PV MMA</h3>
+<p>一旦当前块的 <code>P</code> 与 V 就绪，PV MMA 按如下方式更新 <code>O</code>：</p>
+<pre><code class="hljs language-text">first K/V block: O = P_block @ V_block
+later K/V blocks: O = O + P_block @ V_block
+</code></pre>
+<p><code>P</code> 的形状为 <code>128 x 128</code>，V 块的形状为 <code>128 x d</code>，因此 <code>P @ V</code> 生成 <code>128 x d</code> 的输出 Tile。第一个 K/V 块没有历史结果，通过设置 <code>should_accumulate=false</code> 直接用乘积初始化 <code>O</code>；后续块则设置 <code>should_accumulate=true</code>。在这些累加型 MMA 发射之前，WG2 必须先完成对旧 <code>O</code> 的重缩放，或确认本轮无需重缩放。</p>
+<p>该 MMA 的操作数来自不同内存空间：<code>P</code> 位于 TMEM，V 位于 SMEM，而 fp32 累加器 <code>O</code> 同样位于 TMEM。内核进一步在针对不同场景调优的 <code>K_SPLIT</code> 处将 128 个归约位置切分为两段：因果模式为 64，非因果模式为 96。两段 MMA 代码如下：</p>
+<pre><code class="hljs language-python">V_tile = T.decl_tensor(V_smem.ptr_to([kv_stage, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>]), ty_args=[T.Tensor(
+    (BLK_N, HEAD_DIM), <span class="hljs-string">&quot;float16&quot;</span>, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+    layout=mma_shared_layout(<span class="hljs-string">&quot;float16&quot;</span>, <span class="hljs-number">3</span>, (BLK_N, HEAD_DIM)))])
+
+<span class="hljs-comment"># Preserve the full V stage&#x27;s layout when selecting either K segment.</span>
+T.ptx.tcgen05.fence__after_thread_sync()
+<span class="hljs-keyword">if</span> T.cuda.elect_sync():
+    Tx.apply(
+        T.ptx[<span class="hljs-string">&quot;tcgen05.mma.cta_group::1.kind::f16&quot;</span>],
+        O_region.sub[SMEM_PIPE_DEPTH_Q + i_q, :, :].rearrange(<span class="hljs-string">&quot;(mr m) (nr n) -&gt; mr nr m n&quot;</span>, m=<span class="hljs-number">128</span>, n=<span class="hljs-number">128</span>),
+        P_region.sub[i_q, <span class="hljs-number">1</span>, :, :K_SPLIT].rearrange(<span class="hljs-string">&quot;(mr m) (kr k) -&gt; mr kr m k&quot;</span>, m=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+        V_tile.sub[:K_SPLIT, :].permute(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>).rearrange(<span class="hljs-string">&quot;(nr n) (kr k) -&gt; nr kr n k&quot;</span>, n=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+        instruction_shape=(<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>), accum=should_accumulate, b_major=<span class="hljs-string">&quot;mn&quot;</span>,
+    )
+
+p_ready_2.wait(i_q, phase_tmem)
+T.ptx.tcgen05.fence__after_thread_sync()
+<span class="hljs-keyword">if</span> T.cuda.elect_sync():
+    Tx.apply(
+        T.ptx[<span class="hljs-string">&quot;tcgen05.mma.cta_group::1.kind::f16&quot;</span>],
+        O_region.sub[SMEM_PIPE_DEPTH_Q + i_q, :, :].rearrange(<span class="hljs-string">&quot;(mr m) (nr n) -&gt; mr nr m n&quot;</span>, m=<span class="hljs-number">128</span>, n=<span class="hljs-number">128</span>),
+        P_region.sub[i_q, <span class="hljs-number">1</span>, :, K_SPLIT:BLK_N].rearrange(<span class="hljs-string">&quot;(mr m) (kr k) -&gt; mr kr m k&quot;</span>, m=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+        V_tile.sub[K_SPLIT:BLK_N, :].permute(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>).rearrange(<span class="hljs-string">&quot;(nr n) (kr k) -&gt; nr kr n k&quot;</span>, n=<span class="hljs-number">128</span>, k=<span class="hljs-number">16</span>),
+        instruction_shape=(<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">16</span>), accum=<span class="hljs-literal">True</span>, b_major=<span class="hljs-string">&quot;mn&quot;</span>,
+    )
+</code></pre>
+<blockquote>
+<p><strong>Tile 原语：PV MMA</strong></p>
+<ul>
+<li>作用域：WG3 warp 0 执行 Warp 级 Tile 操作。</li>
+<li>布局：TMEM 中的 <code>P</code> + SMEM 中的 V → TMEM 中的 <code>O</code>（<code>O_region[SMEM_PIPE_DEPTH_Q + i_q, :, :]</code>）。</li>
+<li>分发通路：带 TMEM 操作数的 <code>tcgen05</code>。</li>
+<li>交接：第一段等待 <code>kv_load.full</code> 与 <code>p_o_rescale</code>；第二段额外等待 <code>p_ready_2</code>。最后一个 K/V 块完成后，通过 <code>o_ready</code> 将结果交接给收尾阶段。</li>
+</ul>
+</blockquote>
+<p><code>kv_load.full</code> 确认 V 已进入 SMEM；<code>p_o_rescale</code> 同时确认 <code>P</code> 的前 <code>K_SPLIT</code> 列已写入 TMEM 且 <code>O</code> 已就绪可供初始化或继续累加。发射第一段 MMA 后，内核等待 <code>p_ready_2</code> 获取剩余列，再以 <code>accum=True</code> 发射第二段。第二段始终开启累加：即便在第一个 K/V 块中，<code>O</code> 里也已经保存了第一段产生的部分和。</p>
+<p>这里的内层 K 维度即 <code>P(128×128) @ V(128×d)</code> 的归约维——当前 K/V 块内的 128 个位置。每个 <code>MMA_K=16</code> 步长消耗 16 个位置。非因果路径将 6 步合为 96 位置的第一段、留出 32 位置作为第二段；因果路径则每段各 4 步、均为 64 位置：</p>
+<ol>
+<li>Softmax 将 <code>P</code> 分作四个 32 列分片写回。</li>
+<li>一旦非因果模式的前三个分片（或因果模式的前两个分片）写回完毕，PV MMA 即刻启动，计算 <code>P</code> 的前 <code>K_SPLIT</code> 列与 <code>V</code> 对应行的乘积。</li>
+<li>剩余分片通过 <code>p_ready_2</code> 等待同步。</li>
+<li>第二段 MMA 消费剩余分段，完成整个 Tile 的计算。</li>
+</ol>
+<p>这种切分缩短了 Tensor Core 等待 <code>P</code> 写回的空转时间。如果将全部 128 个归约位置作为整体一次性交接，PV MMA 必须等到全部四个 <code>P</code> 分片都落入 TMEM 才能开始；拆分后，它可以在 Softmax 执行最后一段 TMEM 存储与完成通知的同时，提前启动前 <code>K_SPLIT</code> 列的计算。</p>
+<h2 id="tmem-布局与复用">TMEM 布局与复用</h2>
+<p>FA4 为每个 CTA 分配了 128 行 × 512 物理列的 TMEM，每个行列坐标处为一个 32-bit 单元。两个 Q 阶段各自需要一个 128 列的 fp32 分数 Tile <code>S</code> 和一个 128 列的 fp32 输出累加器 <code>O</code>。仅这两类 Tile 就已恰好占满全部 512 列：</p>
+<pre><code class="hljs language-text">2 stages × (128 columns for S + 128 columns for O) = 512 columns
+</code></pre>
+<p>源码首先在这块分配之上创建两个缓冲区视角。<code>move_base_to(0)</code> 将分配游标重置回起点，因此 <code>tmem_as_f16</code> 与 <code>tmem</code> 从完全相同的 TMEM 物理列起始：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># The reference reserves all 512 columns, so its TMEM base is zero.</span>
+<span class="hljs-keyword">if</span> (wg_id == <span class="hljs-number">3</span>) &amp; (warp_id == <span class="hljs-number">0</span>):
+    T.ptx.tcgen05.alloc.cta_group__1.sync.aligned.shared__cta.b32(
+        tmem_addr.ptr_to([<span class="hljs-number">0</span>]), N_COLS_TMEM)
+tmem = T.cuda.decl_tmem(T.uint32(<span class="hljs-number">0</span>), ty_args=[T.Tensor(
+    (<span class="hljs-number">128</span>, N_COLS_TMEM), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;tmem&quot;</span>,
+    layout=TileLayout(S[(<span class="hljs-number">128</span>, N_COLS_TMEM):(<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]))])
+tmem_as_f16 = tmem.view(<span class="hljs-string">&quot;float16&quot;</span>)
+</code></pre>
+<p>这两个缓冲区每行包含完全相同的比特数：</p>
+<pre><code class="hljs language-text">tmem:         512 × 32 bits = 16384 bits
+tmem_as_f16: 1024 × 16 bits = 16384 bits
+</code></pre>
+<p>因此 <code>tmem_as_f16</code> 只是同一 TMEM 行的另一种索引视图，而非第二次物理分配。硬件仍然将每行划分为 512 个 32-bit 宽的单元，我们称单元编号为物理列（physical column）。透过 fp16 缓冲区视图，每个物理列呈现为两个可独立索引的 16-bit 元素槽位：</p>
+<pre><code class="hljs language-text">physical column p (32 bits)
+┌────────────────┬────────────────┐
+│ fp16 slot 2p   │ fp16 slot 2p+1 │
+└────────────────┴────────────────┘
+</code></pre>
+<p>由此，<code>tmem[:, p]</code> 将整个单元作为一个 fp32 值寻址，而 <code>tmem_as_f16[:, 2p]</code> 与 <code>tmem_as_f16[:, 2p+1]</code> 分别寻址其中的两个 fp16 值。</p>
+<p>随后源码通过 <code>rearrange()</code> 在该分配上构造按阶段索引的视图：</p>
+<pre><code class="hljs language-python">S_region = T.meta_var(tmem.rearrange(<span class="hljs-string">&quot;m (s n) -&gt; s m n&quot;</span>, n=MMA_N))
+O_region = S_region
+P_region = T.meta_var(
+    tmem_as_f16.rearrange(<span class="hljs-string">&quot;m (s two n) -&gt; s two m n&quot;</span>, two=<span class="hljs-number">2</span>, n=MMA_N)
+)
+</code></pre>
+<p>这里 <code>MMA_N=BLK_N=128</code>，Q 流水线包含两个阶段。对 fp32 缓冲区做重排会划分出四个 128 列块：<code>S_region[0:2, :, :]</code> 选中两个分数阶段；<code>O_region</code> 与其别名共享同一视图，并取编号 <code>SMEM_PIPE_DEPTH_Q + i_q</code>（即 2 和 3）作为两个输出累加器。对 fp16 别名视图做重排，则将每个 256 元素块进一步拆为低半区和高半区各 128 个元素。<code>P_region[i_q, 1, :, :]</code> 选中的正是分数阶段 <code>i_q</code> 对应的高半区。</p>
+<p>对于 <code>P0</code>，设 <code>n</code> 为 Tile 内的逻辑列号：</p>
+<pre><code class="hljs language-text">P_region[0, 1, :, n]
+    -&gt; tmem_as_f16[:, 128 + n]       # col_start = 128
+    -&gt; physical column 64 + n // 2
+</code></pre>
+<p>因此，<code>P0[:, 0]</code> 与 <code>P0[:, 1]</code> 占据物理列 64 的两个 16-bit 半字，<code>P0[:, 2]</code> 与 <code>P0[:, 3]</code> 占据物理列 65。128 个 fp16 值共填满 64 个物理列 <code>[64, 128)</code>。</p>
+<p>对于 stage 1，fp16 起始列为 <code>128 + 1 × 256 = 384</code>：</p>
+<pre><code class="hljs language-text">P_region[1, 1, :, n]
+    -&gt; tmem_as_f16[:, 384 + n]
+    -&gt; physical column 192 + n // 2
+</code></pre>
+<p>因此 <code>P1</code> 占据物理列 <code>[192, 256)</code>。下图与表格汇总了所有区域的最终排布：</p>
+<figure class="book-figure"><img src="../assets/images/tmem_layout_v3.png" alt="S、P 和 O 槽位共享同一份 TMEM 分配" loading="lazy" /><figcaption>S、P 和 O 槽位共享同一份 TMEM 分配</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>区域</th>
+<th style="text-align:right">每行存储的数据</th>
+<th style="text-align:right">占用的物理列范围</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>S0</code></td>
+<td style="text-align:right">128 个 fp32 分数</td>
+<td style="text-align:right"><code>[0, 128)</code></td>
+</tr>
+<tr>
+<td><code>P0</code></td>
+<td style="text-align:right">128 个 fp16 权重</td>
+<td style="text-align:right"><code>[64, 128)</code>，复用 <code>S0</code> 的后半区</td>
+</tr>
+<tr>
+<td><code>S1</code></td>
+<td style="text-align:right">128 个 fp32 分数</td>
+<td style="text-align:right"><code>[128, 256)</code></td>
+</tr>
+<tr>
+<td><code>P1</code></td>
+<td style="text-align:right">128 个 fp16 权重</td>
+<td style="text-align:right"><code>[192, 256)</code>，复用 <code>S1</code> 的后半区</td>
+</tr>
+<tr>
+<td><code>O0</code></td>
+<td style="text-align:right">128 个 fp32 累加值</td>
+<td style="text-align:right"><code>[256, 384)</code></td>
+</tr>
+<tr>
+<td><code>O1</code></td>
+<td style="text-align:right">128 个 fp32 累加值</td>
+<td style="text-align:right"><code>[384, 512)</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>内核并未为 <code>P</code> 单独预留区域。这里的重叠属于时间上的复用（temporal reuse），<code>S</code> 与 <code>P</code> 绝不会同时共存于同一段比特中。以 stage 0 为例，QKᵀ MMA 先把完整的 <code>S0</code> Tile 写入物理列 <code>[0, 128)</code>；Softmax 将全部 <code>S0</code> 读入寄存器后，把 128 个 fp16 的 <code>P0</code> 值每两个打包为一列写入 <code>[64, 128)</code>。这次写入覆写了不再需要的后 64 个 fp32 分数。</p>
+<p>这种复用要求三项操作严格按序执行：首先，Softmax 必须把完整的 <code>S</code> Tile 读入寄存器之后，才能让 <code>P</code> 覆写 <code>S</code> 的后半区；其次，PV MMA 必须等到对应的 <code>P</code> 分片全部写回完成才能读取；最后，下一次 QKᵀ MMA 必须等到当前 <code>P</code> 已被消费完毕，才允许再次覆写该区域。</p>
+<p>仅靠源码级的普通程序顺序并不足以保证这些条件。QKᵀ MMA 的 <code>tcgen05.commit</code> 通过 <code>s_ready</code> 报告完成并放行 Softmax；Softmax 只有在 TMEM 到寄存器的加载全部结束后才会使用这些分数。写回 <code>P</code> 时，先执行 <code>tcgen05.wait::st</code> 等待异步 TMEM 存储完成，再由 Softmax 线程向 <code>p_o_rescale</code> 或 <code>p_ready_2</code> 报告到达；PV MMA 读取前先等待对应的 Barrier。最后，WG3 warp 0 由同一发射线程按固定 <code>tcgen05</code> 序列依次发出 PV MMA 与紧随其后的 QKᵀ MMA，且编译降级（lowering）必须保留二者之间所需的 <code>tcgen05</code> 硬件依赖。正是这些完成通知与定序机制共同保障了别名重叠的 TMEM 区域不会被提前读取或提前覆写。</p>
+<p>定义好上述视图后，计算代码即可通过结构化索引直接选用 <code>S</code>、<code>P</code> 与 <code>O</code>，而无需手动换算原始 TMEM 列号。</p>
+<h2 id="关键-barrier-协议">关键 Barrier 协议</h2>
+<p>前文的汇总表已经列出了每个 Barrier 的通知者、完成条件以及所放行的操作。本节重点展开最容易混淆的两套协议：QKᵀ 与 PV MMA 各自等待的就绪条件，以及 Softmax 与 WG2 通过“命名就绪 / 空槽归还”握手来复用 SMEM 逐行状态交换槽位的机制。</p>
+<h3 id="每次-mma-等待的条件">每次 MMA 等待的条件</h3>
+<p>下图展示了 QKᵀ MMA 以及两段 PV MMA 各自的就绪闸门（readiness gates）：即每段 MMA 在发射前必须满足哪些操作数与累加器就绪条件。</p>
+<figure class="book-figure"><img src="../assets/images/flash_attention_main_handoff.png" alt="QKᵀ MMA 等待 Q 和 K；两段 PV MMA 分别等待对应的 P 和 V 范围以及 O 就绪" loading="lazy" /><figcaption>QKᵀ MMA 等待 Q 和 K；两段 PV MMA 分别等待对应的 P 和 V 范围以及 O 就绪</figcaption></figure>
+<p>上半部分为 QKᵀ MMA：<code>q_load.full</code> 证明当前 Q 阶段已驻留 SMEM，<code>kv_load.full</code> 证明当前 K 阶段已驻留 SMEM。只有当两个条件同时满足时，QKᵀ MMA 才能计算并产出 <code>S</code>。</p>
+<p>下半部分将 PV MMA 拆分为代码实际发射的两段，并以通用符号 <code>K_SPLIT</code> 标出分段边界（非因果路径 <code>K_SPLIT=96</code>，即 96+32；因果特化路径 <code>K_SPLIT=64</code>，即 64+64）。<code>kv_load.full</code> 证明完整的 <code>V</code> Tile 已驻留 SMEM，而 <code>p_o_rescale</code> 同时汇合了两个条件：<code>P[:, 0:K_SPLIT]</code> 已写入 TMEM，且 <code>O</code> 槽位已可供初始化或继续累加。第一个 K/V 块直接初始化 <code>O</code>；后续块则必须先完成必要的重缩放，或确认本轮无需重缩放。</p>
+<p>发射第一段后，同一 MMA Warp 等待 <code>p_ready_2</code>，随后以 <code>P[:, K_SPLIT:128]</code> 与 <code>V[K_SPLIT:128, :]</code> 发射第二段，并通过 <code>accum=True</code> 更新同一块 <code>O</code> Tile。这里无需再次等待 <code>kv_load.full</code>，因为该 Barrier 早已证明整个 <code>V</code> Tile 全部就绪。<code>p_ready_2</code> 仅把关第二段，因此不会拖慢第一段的启动。</p>
+<p><code>p_o_rescale</code> 的期望到达计数为 256：Softmax Warpgroup 在存完 <code>P</code> 的前 <code>K_SPLIT</code> 列后贡献 128 次到达，WG2 在确认 <code>O</code> 就绪后贡献另外 128 次到达。对于第一个 K/V 块，不存在旧 <code>O</code>，WG2 会提前贡献其一半到达计数；在后续块中，WG2 则在完成重缩放或判定无需重缩放之后报告到达。全部 256 次到达凑齐后，第一段 PV MMA 才能开始。<code>p_ready_2</code> 的期望计数为 128，由 Softmax Warpgroup 在写完剩余列后贡献，仅放行第二段 PV MMA。</p>
+<h3 id="将逐行状态从-softmax-传递至-wg2">将逐行状态从 Softmax 传递至 WG2</h3>
+<p>Softmax Warpgroup 需要向 WG2 传递逐行的 <code>acc_scale</code>，告知其 TMEM 中旧 <code>O</code> Tile 的每一行应缩放多少倍；在非因果路径下，还要传递最终的 <code>row_sum[row]</code>，以便 WG2 计算 <code>O[row, :] / row_sum[row]</code>（因果路径改为由 WG0/WG1 直接执行该收尾步骤）。内核在 SMEM 缓冲区 <code>sScale</code> 中为每个 Q 阶段预留了一个可复用的交换槽位，下文称其为“邮箱（mailbox）”。Softmax 写入槽位后，通过硬件命名 Barrier 发送就绪信号；WG2 读取完毕后，通过 <code>softmax_corr.empty</code> 归还槽位。下图展示了单个邮箱槽位的双向握手：</p>
+<figure class="book-figure"><img src="../assets/images/flash_attention_softmax_correction.png" alt="Softmax 与 WG2 通过命名就绪 Barrier 与空槽归还 Barrier 复用同一个 SMEM 邮箱" loading="lazy" /><figcaption>Softmax 与 WG2 通过命名就绪 Barrier 与空槽归还 Barrier 复用同一个 SMEM 邮箱</figcaption></figure>
+<p>可以将命名 Barrier 与 <code>softmax_corr.empty</code> 理解为一对“生产者就绪 / 资源归还”配对：</p>
+<ol>
+<li>Softmax 在复用缩放/求和槽位前，先等待 <code>softmax_corr.empty</code>。</li>
+<li>Softmax 将 <code>acc_scale</code> 或最终的 <code>row_sum</code> 写入该槽位。</li>
+<li>Softmax 对该阶段的命名 Barrier 执行 <code>T.ptx.bar.arrive</code>。</li>
+<li>WG2 通过 <code>T.ptx.bar.sync</code> 汇合该 Barrier，然后读取槽位数据。</li>
+<li>WG2 在 <code>softmax_corr.empty</code> 上报告到达。</li>
+<li>Softmax Warpgroup 在下一相位即可安全复用该槽位。</li>
+</ol>
+<p>当 <code>GQA_RATIO != 1</code> 时，每个 Q 阶段使用一个 256 线程命名 Barrier 将整个 Softmax Warpgroup 与 WG2 配对；当 <code>GQA_RATIO == 1</code> 时，则改用四个 64 线程命名 Barrier 将对应的 32 线程 Warp 两两配对。命名 Barrier 没有显式相位参数，而是按参与线程数自动循环复用；与之相对，<code>softmax_corr.empty</code> 是带有相位的 <code>MBarrier</code> 流水线。</p>
+<p>第一个 K/V 块没有旧 <code>O</code>，本不需要 <code>acc_scale</code>，但 Softmax 与 WG2 仍然会同步一次并归还槽位，以确保后续迭代的相位严格对齐。随后的迭代通过同一邮箱传递 <code>acc_scale</code>；在非因果路径上，最后一次交接传递 <code>row_sum</code>。</p>
+<p>内核交错执行两个 Q 阶段的校正。WG2 处理完阶段 <code>i_q</code> 后，会调用 <code>softmax_corr.empty.arrive(1 - i_q)</code> 放行另一个 Softmax 阶段，从而使 WG0 与 WG1 保持固定的交替顺序；而在非因果收尾阶段读完最终 <code>row_sum</code> 后，WG2 则归还同一阶段 <code>i_q</code> 的槽位。因此，上图描绘的是单个邮箱槽位的协议，而实际代码中的阶段索引还体现了这种双阶段交错机制。</p>
+<p><code>softmax_corr.empty</code> 与 <code>p_o_rescale</code> 服务于截然不同的目的：前者推进 Softmax 邮箱协议，后者则向 PV MMA 证明 <code>P</code> 与 <code>O</code> 均已满足第一段 MMA 的输入前提。</p>
+<p>总体而言，FA4 相比 GEMM 新增的大多数 Barrier 都围绕着 Softmax 展开。寄存器计算、<code>P</code> 的 TMEM 覆写以及可选的 <code>O</code> 重缩放插入在 QKᵀ MMA 与 PV MMA 之间，因此每个边界都需要显式的就绪或复用信号。</p>
+<h2 id="流水线时间线">流水线时间线</h2>
+<p>交接图说明了每个角色在消费 Tile 之前必须满足哪些前提条件，但它并未展现哪些角色可以在同一时刻并发执行。一个 Barrier 可能在消费者抵达之前就已完成，也可能迫使消费者停顿等待，因此数据依赖与执行时序需要用两张视图分别刻画。</p>
+<p>由于不同 Tile 流的前进速率各不相同，这里不存在单一统一的流水线深度。内核为每条流分别维护循环阶段：</p>
+<ul>
+<li><strong>Q 流水线深度为 2</strong>：单个 CTA 同时推进两个查询 Tile，由 WG0 与 WG1 分别承担阶段 0 与阶段 1 的 Softmax。</li>
+<li><strong>KV 流水线深度为 3</strong>：K 与 V 块按逆序流经三个可复用的 SMEM 阶段，同时供给两个查询 Tile。</li>
+<li><strong>TMEM 流水线深度为 2</strong>：两个查询 Tile 使用独立的 S/P/O 槽位，在各自交接完成后进入下一相位。</li>
+</ul>
+<p>下图以非因果路径为时间线，展示了当这些流水线全部运转起来之后，各角色如何在大致相同的时间窗口内重叠执行，并区分了初始化（prologue）、稳态 K/V 循环（steady-state）以及最终排空（drain）三个时期：</p>
+<figure class="book-figure"><img src="../assets/images/flash_attention_pipeline_v2.png" alt="FA4 流水线中 TMA 加载、QKᵀ 与 PV MMA、Softmax、校正与 TMA 存储的重叠执行" loading="lazy" /><figcaption>FA4 流水线中 TMA 加载、QKᵀ 与 PV MMA、Softmax、校正与 TMA 存储的重叠执行</figcaption></figure>
+<p>请用这张图观察各角色如何重叠执行，并配合前文的交接图核对生产者与消费者之间精确的等待与到达关系——两张图分别刻画了执行重叠与正确性依赖。</p>
+<p>图中的每一行都对应代码中的一个角色分支：</p>
+<ul>
+<li>WG3 warp 1 发射 TMA 加载。</li>
+<li>WG3 warp 0 发射 QKᵀ MMA 与 PV MMA。</li>
+<li>WG0 与 WG1 分别为两个 Q 阶段运行 Softmax。</li>
+<li>WG2 在首次迭代前预释放两个 <code>O</code> 槽位，在后续迭代按需重缩放 <code>O</code>，最后执行输出归一化。</li>
+<li>WG3 warp 2 发射 TMA 存储。</li>
+</ul>
+<p>从左向右阅读该图，可以看到流水线的一次典型推进。设 $n$ 为这两个查询 Tile 所需的 K/V 块总数。内核从最后一个有效块开始逆序遍历 <code>n-1</code>、<code>n-2</code> 等等。加载 Warp 依次启动 <code>Q0</code>、<code>K[n-1]</code>、<code>Q1</code>、<code>V[n-1]</code>，随后继续加载编号递减的 K/V 块。MMA Warp 产出 <code>S0</code> 与 <code>S1</code>，再由 WG0/WG1 将它们转换为 <code>P0</code> 与 <code>P1</code>。</p>
+<p>MMA Warp <strong>并非</strong>先把所有 QKᵀ MMA 跑完再去跑所有 PV MMA。一旦两个 Q 阶段完成预热，它便交替发射两类 MMA：先执行当前 <code>V</code> 块的 PV MMA，紧接着执行下一个 <code>K</code> 块的 QKᵀ MMA，如此往复：</p>
+<pre><code class="hljs language-text">score Q0*K[n-1]
+score Q1*K[n-1]
+value P0*V[n-1]
+score Q0*K[n-2]
+value P1*V[n-1]
+score Q1*K[n-2]
+value P0*V[n-2]
+...
+</code></pre>
+<p>正是这种交错排程，才使得图中 QKᵀ MMA、Softmax、校正与 PV MMA 所在行能够并行重叠，而不是逐阶段串行推进。</p>
+<p>时间线最左侧的 <code>pre-release O0/O1</code> 事件发生在主循环之前。此时 TMEM 中尚无旧 <code>O</code>，因此 WG2 立即向两个 <code>p_o_rescale</code> 槽位贡献到达计数，放行首轮 PV MMA 以 <code>accum=false</code> 直接初始化 <code>O0</code> 与 <code>O1</code>。进入稳态循环后，WG2 在对应 Softmax 产出 <code>acc_scale</code> 之后按需重缩放旧 <code>O</code>，随后放行下一次 PV MMA。省略号代表这一交错过程一直持续到 <code>V[0]</code>。待最后两次 PV MMA 全部完成后，WG2 对 <code>O0</code> 与 <code>O1</code> 执行最终归一化，WG3 warp 2 再按序发射两次 TMA 存储。</p>
+<p>Q Tile、K/V 块与 TMEM 槽位以各自不同的节拍推进。内核使用 <code>PipelineState</code> 追踪 K/V 循环流水线的阶段索引与相位，并为 Q 与 TMEM 槽位维护独立的局部相位变量。各条通路因而能各自等待专属 Barrier，并在对应消费者使用完毕后独立复用存储空间。</p>
+<h2 id="重缩放与写回">重缩放与写回</h2>
+<p>前文“算法结构”一节已经推导出校正规则：当 <code>delta &gt;= -8</code> 时，Softmax 保留旧参考基准，<code>acc_scale = 1</code>，TMEM 中的 <code>O</code> Tile 无需改动；当 <code>delta &lt; -8</code> 时，Softmax 采纳新基准，旧 <code>O</code> 必须在继续累加之前乘以 <code>acc_scale = exp2(delta)</code>。</p>
+<p><code>row_sum</code> 常驻于 Softmax Warpgroup 的寄存器中，可以在常规更新时顺手乘以 <code>acc_scale</code>；但 <code>O</code> 存放在 TMEM 里，必须经由 WG2 走一条独立的数据通路。Softmax 将逐行 <code>acc_scale</code> 写入 SMEM 邮箱后，统计量命名 Barrier 放行 WG2，由其从 TMEM 读出当前 <code>O</code>、乘以缩放因子后再写回：</p>
+<pre><code class="hljs language-python">o_row = T.alloc_local((RESCALE_TILE,), <span class="hljs-string">&quot;float32&quot;</span>)
+o_row_wg = T.decl_tensor(o_row.data, ty_args=[T.Tensor(
+    (<span class="hljs-number">128</span>, RESCALE_TILE), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;local&quot;</span>,
+    layout=TileLayout(S[(<span class="hljs-number">128</span>, RESCALE_TILE):(<span class="hljs-number">1</span>@tid_in_wg, <span class="hljs-number">1</span>)]))])
+o_tile = O_region.sub[SMEM_PIPE_DEPTH_Q + i_q, :, d_start:d_start + RESCALE_TILE]
+T.ptx.tcgen05.fence__after_thread_sync()
+Tx.apply(T.ptx[<span class="hljs-string">&quot;tcgen05.ld.sync.aligned.32x32b.x16.b32&quot;</span>],
+         o_row_wg.view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, RESCALE_TILE), o_tile.view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, RESCALE_TILE),
+         scope=<span class="hljs-string">&quot;warpgroup&quot;</span>)
+T.ptx.tcgen05.wait__ld.sync.aligned()
+<span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> T.unroll(RESCALE_TILE):
+    o_row[j] *= acc_scale
+Tx.apply(T.ptx[<span class="hljs-string">&quot;tcgen05.st.sync.aligned.32x32b.x16.b32&quot;</span>],
+         o_tile.view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, RESCALE_TILE), o_row_wg.view(<span class="hljs-number">4</span>, <span class="hljs-number">32</span>, RESCALE_TILE),
+         scope=<span class="hljs-string">&quot;warpgroup&quot;</span>)
+T.ptx.tcgen05.wait__st.sync.aligned()
+</code></pre>
+<p>WG2 中的每个 Warp 负责 32 行，并独立决定自己管辖的行是否需要校正。每个线程（lane）根据 <code>acc_scale</code> 生成逐行标志 <code>should_rescale</code>，再通过 <code>any_sync</code> 在当前 Warp 内归约这 32 个标志。如果全部 32 行的缩放因子均为 1，该 Warp 直接跳过整段 TMEM → 寄存器 → TMEM 数据通路；只要有任意一行需要校正，该 Warp 就处理自己的 32 行条带（其中缩放因子为 1 的行乘以 1 保持不变）。WG2 的其余 Warp 各自对所属行做出独立决策。</p>
+<p>相应的控制流精简如下：</p>
+<pre><code class="hljs language-python">should_rescale = T.Select(acc_scale &lt; T.float32(<span class="hljs-number">1.0</span>), <span class="hljs-number">1</span>, <span class="hljs-number">0</span>)
+any_needs_rescale: T.uint32
+T.ptx.vote_sync.<span class="hljs-built_in">any</span>.pred(any_needs_rescale, T.ptx.pred(should_rescale != <span class="hljs-number">0</span>), T.uint32(<span class="hljs-number">0xFFFFFFFF</span>))
+
+<span class="hljs-keyword">if</span> any_needs_rescale != <span class="hljs-number">0</span>:
+    <span class="hljs-comment"># This warp: TMEM -&gt; registers -&gt; multiply -&gt; TMEM</span>
+    ...
+
+<span class="hljs-comment"># The correction loop returns the other Q stage in its alternating protocol.</span>
+p_o_rescale.arrive(i_q)
+softmax_corr.empty.arrive(<span class="hljs-number">1</span> - i_q)
+</code></pre>
+<p>跳过数据通路<strong>绝不会</strong>跳过同步协议。每个 Warp 依然照常贡献 <code>p_o_rescale</code> 与 <code>softmax_corr.empty</code> 所需的到达计数，从而放行后续 PV MMA 并将 Softmax 邮箱归还复用。</p>
+<p>因此，条件重缩放充当了一套两级过滤器：首先由阈值测试使大量行的 <code>acc_scale = 1</code>；随后由 <code>any_sync</code> 检验当前 Warp 负责的 32 行是否可以整体跳过校正数据通路。即便跳过了 TMEM 加载、乘法与写回，该 Warp 仍会按规程执行 Barrier 到达以推进流水线。</p>
+<p>当确实需要校正时，各 Warp 对其负责的 <code>O</code> 行条带执行如下 TMEM → 寄存器 → TMEM Tile 操作：</p>
+<blockquote>
+<p><strong>Tile 原语：校正（重缩放）</strong></p>
+<ul>
+<li>作用域：WG2；各 Warp 独立判断并处理各自管辖的 32 行。</li>
+<li>布局：TMEM 中的 <code>O</code> → 寄存器 → TMEM 中的 <code>O</code>（<code>O_region[SMEM_PIPE_DEPTH_Q + i_q, :, :]</code>）。</li>
+<li>分发通路：<code>tcgen05.ld</code> 读取、TMEM store 写回，其间在寄存器中执行乘法。</li>
+<li>交接：汇合统计量命名 Barrier；分别在 <code>p_o_rescale</code>（→ PV MMA）与 <code>softmax_corr.empty</code>（→ Softmax）上报告到达。</li>
+</ul>
+</blockquote>
+<p>从头至尾追踪这一同步链路：</p>
+<ol>
+<li>Softmax 将缩放因子写入 SMEM。</li>
+<li>WG2 汇合该阶段的统计量命名 Barrier。</li>
+<li>WG2 的每个 Warp 检查其 32 行，仅在必要时更新 TMEM 中的 <code>O</code>。</li>
+<li>无论数据通路是否执行，WG2 均完成 <code>p_o_rescale</code> 与 <code>softmax_corr.empty</code> 所需的到达通知。</li>
+<li>WG3 的 PV MMA 随即可以消费 <code>P</code> 并累加到已重缩放的 <code>O</code> Tile 上。</li>
+</ol>
+<p>非因果 K/V 循环结束后，WG2 从校正模式切换至收尾模式（epilogue）。它等待最终的 <code>row_sum</code>、<code>o_ready</code> 以及一个可复用的 <code>O_smem</code> 阶段，随后从 TMEM 读回最终 <code>O</code>、乘以 <code>1 / row_sum</code>、转换为 fp16 并写入 <code>O_smem</code>。<code>corr_epi.full</code> 将该 Tile 交接给 WG3，由其 TMA store Warp 写回 GMEM。因果特化版本则改为在 WG0/WG1 中完成同样的归一化与 SMEM 暂存。</p>
+<p>若要将该内核扩展用于训练时的前向传播，通常还需要额外写出对数求和指数（log-sum-exp，LSE）供反向传播复用，否则反向阶段必须重新计算。当前实现仅写出最终输出 <code>O</code>。</p>
+<p>设 $r_i$ 为最终保存在 <code>row_max</code> 中的指数参考基准。源码从未经缩放的 $QK^\top$ 分数中选取该基准，仅在求指数时才乘上 <code>scale_log2</code>。延迟重缩放意味着 $r_i$ 未必等于精确的行最大值，但所有累积权重都是相对于同一个 $r_i$ 表示的：</p>
+<p>\[
+\mathrm{row\_sum}_i
+= \sum_{j\in\mathrm{valid}}
+  \exp\left(\frac{s_{ij}-r_i}{\sqrt d}\right)
+= \sum_{j\in\mathrm{valid}}
+  2^{(s_{ij}-r_i)\,\mathrm{scale\_log2}}.
+\]</p>
+<p>将参考基准加回，即得到缩放后 logits 的自然对数 LSE：</p>
+<p>\[\mathrm{LSE}_i = \log(\mathrm{row\_sum}_i) + r_i / \sqrt{d}\]</p>
+<p>该推导仅要求 <code>row_sum</code> 与 $r_i$ 采用相同的参考基准，并不要求 $r_i$ 必须是精确最大值。公式适用于 <code>row_sum &gt; 0</code> 的有效行；没有任何有效键的行其 LSE 为 $-\infty$。当前实现不写出 LSE。</p>
+<h2 id="因果掩码">因果掩码</h2>
+<p>因果注意力（Causal attention）只允许每个查询关注不晚于自身位置的键。当 Q 与 K 长度相等时，有效区域位于分数矩阵的主对角线及其下方。对于不等长情形，当前实现采用右下角对齐（bottom-right-aligned）的因果掩码：查询位置 <code>i</code> 最多只能访问键位置 <code>i + SEQ_LEN_KV - SEQ_LEN_Q</code>（并以 <code>SEQ_LEN_KV - 1</code> 截断）。内核在两个层级处理该约束：完全无效的块直接跳过，跨越边界的块则对无效列施加掩码。</p>
+<p>在块级，<code>n_block_max_of(...)</code> 返回当前 Q 任务所需 K/V 块的开区间上界。循环仅遍历 <code>0</code> 到 <code>n_block_max - 1</code>，绝不加载编号更高、不含任何有效分数的块。</p>
+<p>跨越因果边界的块同时包含有效列与无效列。这类块仍会运行 QKᵀ MMA，但 Softmax 在求指数之前会将无效列掩盖掉：针对每一行，根据查询位置与块偏移推导出列上限，保留不超过上限的列，并在寄存器中将之后的列置为 <code>-inf</code>。这些列不会影响行最大值，求指数后的 $p_{ij}$ 严格为 0。</p>
+<p>内核并没有为每个元素逐一做坐标比较，而是通过 <code>mask_r2p(...)</code> 将列上限转换为一组位掩码（bit masks）。每个掩码至多覆盖 32 个元素，并通过位测试生成谓词，从而降级为高效的寄存器到谓词（register-to-predicate）指令路径。完全落在因果边界内部的块保留全部列，根本不需要任何掩码操作。</p>
+<p>因果模式保持了整体的 QKᵀ MMA → Softmax → PV MMA 链路，但在若干调度与交接细节上做出了调整：裁剪了 K/V 循环迭代次数，在寄存器驻留的 Softmax 中插入了掩码逻辑，将 PV 拆分改为 64+64，并将最终收尾移入 WG0/WG1 以省去最后一次发往 WG2 的 <code>row_sum</code> 交接。</p>
+<h2 id="gqa-支持">GQA 支持</h2>
+<p>分组查询注意力（Grouped Query Attention，GQA）允许多个查询头共享同一个 K/V 头，从而减少 K/V 的存储与访存流量。当存在 <code>num_qo_heads</code> 个查询头与 <code>num_kv_heads</code> 个 K/V 头时，每个 K/V 头服务 <code>GQA_RATIO = num_qo_heads // num_kv_heads</code> 个查询头。内核每次针对一个被调度的 <code>kv_head_idx</code> 处理整组查询头：</p>
+<pre><code class="hljs language-python">GQA_RATIO = num_qo_heads // num_kv_heads
+SEQ_Q_PER_TILE = BLK_M // GQA_RATIO
+</code></pre>
+<p>其核心技巧在于重新解释 Q Tile 的 128 行。当 <code>GQA_RATIO=4</code> 时，这 128 行代表 32 个序列位置 × 4 个查询头。对于 Tile 内的任意一行 <code>row</code>：</p>
+<pre><code class="hljs language-text">seq_offset    = row // GQA_RATIO
+q_head_offset = row % GQA_RATIO
+q_head        = kv_head_idx * GQA_RATIO + q_head_offset
+</code></pre>
+<p>Q 的加载通过一个 4D 视图 <code>(stage, sequence, query head within the group, dim)</code> 表达这种打包关系：源张量是自然排布的 <code>Q[batch, seq, qo_head, dim]</code>，目标则是同一块 SMEM Tile——稍后 QKᵀ MMA 会直接将其视为平坦的 <code>128 x HEAD_DIM</code> 操作数来读取。该视图直接告诉 TMA 引擎如何解释源与目标坐标，无需额外的重排搬运步骤：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Two 64-element boxes match the 128-byte TMA swizzle atom.</span>
+<span class="hljs-keyword">for</span> d_half <span class="hljs-keyword">in</span> T.unroll(<span class="hljs-number">2</span>):
+    q_half = T.decl_tensor(Q_smem.ptr_to([i_q, <span class="hljs-number">0</span>, d_half * <span class="hljs-number">64</span>]), ty_args=[T.Tensor(
+        (BLK_M, <span class="hljs-number">64</span>), <span class="hljs-string">&quot;float16&quot;</span>, scope=<span class="hljs-string">&quot;shared.dyn&quot;</span>, align=<span class="hljs-number">1024</span>,
+        layout=mma_shared_layout(<span class="hljs-string">&quot;float16&quot;</span>, <span class="hljs-number">3</span>, (BLK_M, <span class="hljs-number">64</span>)))])
+    Tx.apply(
+        T.ptx[<span class="hljs-string">&quot;cp.async.bulk.tensor.4d.shared::cta.global.tile.mbarrier::complete_tx::bytes&quot;</span>],
+        q_half.view(<span class="hljs-number">1</span>, SEQ_Q_PER_TILE, GQA_RATIO, <span class="hljs-number">64</span>)[:, :, :, :], Q[:, :, :, :],
+        box=(<span class="hljs-number">1</span>, SEQ_Q_PER_TILE, GQA_RATIO, <span class="hljs-number">64</span>),
+        coords=(batch_idx, m_start + i_q * SEQ_Q_PER_TILE,
+                kv_head_idx * GQA_RATIO, d_half * <span class="hljs-number">64</span>),
+        swizzle=<span class="hljs-number">3</span>, mbar=q_load.full.ptr_to([i_q]),
+    )
+</code></pre>
+<p>K 与 V 不会为每个查询头重复拷贝；打包进 Q 各行的全部 <code>GQA_RATIO</code> 个查询头共同复用 <code>kv_head_idx</code> 对应的同一份 K/V Tile。输出侧则与输入侧镜像对称：收尾阶段之后，借助匹配的 4D 视图将打包行直接存回 <code>O[batch, seq, qo_head, dim]</code>。</p>
+<p>GQA 完全不改变 QKᵀ MMA、Softmax 或 PV MMA 的 Tile 形状：计算通路看到的仍然是普通的 <code>128 x HEAD_DIM</code> 查询操作数。仅 Q 加载与 O 存储使用 4D 视图在“按阶段索引的打包行”与“(序列位置, 查询头)”坐标间完成翻译；调度器的查询块步长以及因果掩码的行位置计算同样利用 <code>SEQ_Q_PER_TILE</code> 与 <code>GQA_RATIO</code> 来解析这些打包行。</p>
+<h2 id="tile-调度">Tile 调度</h2>
+<p>调度器将每个 CTA 映射到一个 <code>(batch, kv_head, m_block)</code> 注意力任务。单个 <code>m_block</code> 包含前文介绍的两个 Q 阶段，因此每个任务同时推进两块查询 Tile。由于因果掩码使不同任务的计算量极不均衡，因果模式与非因果模式采用了截然不同的调度策略：</p>
+<ul>
+<li><strong>非因果模式</strong>采用 <code>FlashAttentionLinearScheduler</code>。每个任务需要遍历相同数量的 K/V 块，因此内核启动固定数量的常驻（persistent）CTA。每完成一个任务，各 CTA 将其线性任务索引递增 <code>num_ctas</code> 并领取下一个任务。</li>
+<li><strong>因果模式</strong>采用 <code>FlashAttentionLPTScheduler</code>。靠前的 Q 块可能只需访问 1 个 K/V 块，而靠后的 Q 块则可能要访问全部 K/V 块。该调度器首先逆转 <code>m_block</code> 的顺序，让靠后、计算量更重的块优先被调度，从而减轻启动尾部的负载不均；同时它按 <code>L2_SWIZZLE</code> 对展平后的 <code>batch × kv_head</code> 索引分组：在推进到下一个 <code>m_block</code> 之前，先遍历当前分组内的所有 batch/KV-head 任务，从而在沿 <code>m_block</code> 推进时使一组规模受控的 K/V 工作集常驻 L2 缓存。当前实现在因果模式下为每个任务启动一个 CTA。</li>
+</ul>
+<p>上述调度常量是针对本书使用的 B200 配置调优的，并非所有 Blackwell GPU 的通用参数：<code>max_ctas=148</code> 将非因果常驻工作 CTA 数限制在 148 个；<code>L2_SIZE=50 MiB</code> 是计算 <code>L2_SWIZZLE</code> 时假定的可用缓存预算，而非 GPU 上报的完整 L2 容量。在具有不同 SM 数量或缓存配置的 Blackwell GPU 上，应当重新调优这些数值或根据目标硬件配置自动推导。</p>
+<p>两种调度器对外暴露统一的循环接口：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">while</span> scheduler.valid():
+    m_block_idx = scheduler.m_block_idx
+    batch_idx = scheduler.batch_idx
+    kv_head_idx = scheduler.head_idx
+    <span class="hljs-comment"># process one Q block against its K/V block range</span>
+    scheduler.next_tile()
+</code></pre>
+<p>差异仅体现在 <code>next_tile()</code> 中：非因果模式下常驻 CTA 会推进至下一个任务，而因果模式下每个 CTA 仅归属当前单个任务，调用后随即退出循环。两种模式在循环体内执行的局部原语完全一致：TMA load、QKᵀ MMA、Softmax、PV MMA、校正与 TMA store。</p>
+<h2 id="编译与验证">编译与验证</h2>
+<p>运行完整的原生内核需要包含 <a href="https://github.com/tlopex/tvm-tirx/tree/fix/hoist-uniform-tile-mma-descriptors">uniform-root 矩阵描述符支持</a> 的编译器构建版本；<code>apache-tvm-tirx==0.1.0a6</code> 尚未包含该特性。</p>
+<p>要运行完整 FA4，请按 README 说明安装最新配套仓库，导入 <code>flash_attention4_tileop.py</code>，编译内核并将其输出与 PyTorch 参考结果对比。使用 <code>get_flash_attention4_kernel</code> 构造内核，使用 <code>build_tensor_maps</code> 编码入口函数所需的张量映射（tensor-map）描述符。</p>
+<p>当前的 <code>flash_attention4_tileop.py</code> 是面向固定 Tile 形状的特化实现，而非通用注意力接口，其输入必须满足以下约束：</p>
+<ul>
+<li><code>NUM_QO_HEADS</code> 必须能被 <code>NUM_KV_HEADS</code> 整除，得到整数 <code>GQA_RATIO</code>。</li>
+<li><code>GQA_RATIO</code> 当前支持 1、2、4 和 8，以确保 128 个打包 Q 行能均匀映射回序列位置。</li>
+<li><code>HEAD_DIM</code> 当前必须为 128；TMEM 分区、PV MMA 与收尾阶段均围绕该宽度组织。</li>
+<li>无论因果还是非因果模式，入口点都要求 <code>SEQ_LEN_KV</code> 能被 <code>BLK_N=128</code> 整除。</li>
+</ul>
+<p>下方示例在编译前会先校验这些前提条件：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch.nn.functional <span class="hljs-keyword">as</span> F
+<span class="hljs-keyword">import</span> tvm_tirx
+<span class="hljs-keyword">from</span> tirx_kernels.ported.flashattention.flash_attention4_tileop <span class="hljs-keyword">import</span> (
+    build_tensor_maps,
+    get_flash_attention4_kernel,
+)
+
+B, S, Hq, Hkv, D = <span class="hljs-number">1</span>, <span class="hljs-number">1024</span>, <span class="hljs-number">32</span>, <span class="hljs-number">8</span>, <span class="hljs-number">128</span>   <span class="hljs-comment"># GQA: 32 query heads share 8 KV heads</span>
+<span class="hljs-keyword">assert</span> Hq % Hkv == <span class="hljs-number">0</span>
+<span class="hljs-keyword">assert</span> Hq // Hkv <span class="hljs-keyword">in</span> (<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">8</span>)
+<span class="hljs-keyword">assert</span> D == <span class="hljs-number">128</span>
+<span class="hljs-keyword">assert</span> S % <span class="hljs-number">128</span> == <span class="hljs-number">0</span>
+
+Q = torch.randn(B, S, Hq, D, dtype=torch.float16, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+K = torch.randn(B, S, Hkv, D, dtype=torch.float16, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+V = torch.randn(B, S, Hkv, D, dtype=torch.float16, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+O = torch.empty(B, S, Hq, D, dtype=torch.float16, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+kernel = get_flash_attention4_kernel(B, S, S, Hq, Hkv, D, is_causal=<span class="hljs-literal">False</span>)
+target = tvm_tirx.target.Target(<span class="hljs-string">&quot;cuda&quot;</span>)
+<span class="hljs-keyword">with</span> target:
+    ex = tvm_tirx.tirx.<span class="hljs-built_in">compile</span>(tvm_tirx.IRModule({<span class="hljs-string">&quot;main&quot;</span>: kernel}), target=target)
+tensor_maps = build_tensor_maps(
+    Q, K, V, O,
+    batch_size=B, seq_len_q=S, seq_len_kv=S,
+    num_qo_heads=Hq, num_kv_heads=Hkv, head_dim=D,
+    is_causal=<span class="hljs-literal">False</span>,
+)
+ex.mod(*(desc.ptr <span class="hljs-keyword">for</span> desc <span class="hljs-keyword">in</span> tensor_maps))
+torch.cuda.synchronize()
+
+<span class="hljs-comment"># torch reference; enable_gqa lets the 32 query heads share the 8 KV heads</span>
+qt, kt, vt = (x.transpose(<span class="hljs-number">1</span>, <span class="hljs-number">2</span>).<span class="hljs-built_in">float</span>() <span class="hljs-keyword">for</span> x <span class="hljs-keyword">in</span> (Q, K, V))
+ref = F.scaled_dot_product_attention(qt, kt, vt, enable_gqa=<span class="hljs-literal">True</span>).transpose(<span class="hljs-number">1</span>, <span class="hljs-number">2</span>).half()
+torch.testing.assert_close(O, ref, rtol=<span class="hljs-number">1e-2</span>, atol=<span class="hljs-number">1e-2</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;FA4: B=<span class="hljs-subst">{B}</span> S=<span class="hljs-subst">{S}</span> Hq=<span class="hljs-subst">{Hq}</span> Hkv=<span class="hljs-subst">{Hkv}</span> D=<span class="hljs-subst">{D}</span>, non-causal -&gt; PASS&quot;</span>)
+</code></pre>
+<p><strong>预期输出</strong>：<code>... -&gt; PASS</code>。尽管内核以 fp32 精度累积在线 Softmax，但若干有限精度效应仍会使其与上述 PyTorch float32 参考结果存在微小差异：输入与操作数的 fp16 存储及舍入误差、硬件 <code>exp2</code> 与三次多项式近似各自的有限精度、分块累加改变求和顺序带来的浮点结合律差异，以及最终将 <code>O</code> 转换为 fp16 时的舍入。</p>
+<p>上述 <code>rtol</code>/<code>atol</code> 容差与源内核自带测试一致，综合涵盖了这些数值效应。如果出现明显更大的误差，通常需要回溯 Softmax 交接链路：例如遗漏了 <code>s_ready</code>、<code>p_o_rescale</code> 或 <code>p_ready_2</code> 的等待，或者 <code>row_max</code> / <code>row_sum</code> 的更新未能正确送达校正通路。</p>
+<p>FA4 复用了此前 GEMM 内核中建立的 TMA、<code>tcgen05</code>、TMEM 与 Barrier 基础设施，但其依赖链条更长：QKᵀ MMA 产出 <code>S</code>，Softmax 将 <code>S</code> 变换为 <code>P</code>，PV MMA 再利用 <code>P</code> 与 <code>V</code> 更新 <code>O</code>。由于 <code>S</code>、<code>P</code> 与 <code>O</code> 在不同 Warpgroup 之间流转并共享同一块 TMEM 分配，内核必须在重叠各阶段执行的同时，严格确保每个 Tile 仅在对应交接完成后才被读取或覆写。</p>
+<h2 id="练习题">练习题</h2>
+<ol>
+<li>考虑单个查询行，已知 <code>scale_log2=1</code>、<code>rescale_threshold=8</code>、<code>row_max=2</code>、<code>row_sum=3</code>、<code>O=[4,6]</code>。设下一块满足 <code>S=[5,4]</code> 且 <code>V=[[1,0],[0,1]]</code>。请计算 <code>candidate_max</code>、<code>delta</code>、<code>new_ref</code>、<code>acc_scale</code>、<code>P</code> 以及更新后的 <code>row_sum</code> 与 <code>O</code>。再将 <code>S</code> 改为 <code>S=[11,10]</code> 重复上述计算，并解释为何仅第二种情形触发了对旧状态的重缩放。</li>
+<li>分别追踪以下四条数据通路：SMEM 中的 Q/K → TMEM 中的 S、TMEM 中的 S → TMEM 中的 P、TMEM 中的 P + SMEM 中的 V → TMEM 中的 O，以及 TMEM 中的 O → GMEM 中的 O。针对每条通路，指明执行角色、源与目标存储位置、Tile 原语及硬件通路。其中哪些通路在前面的 GEMM 内核中并不存在？</li>
+<li>fp16 视图中的列号 $c$ 映射到 32-bit 物理列 $\lfloor c/2\rfloor$。利用这一关系推导 <code>S0</code>、<code>S1</code>、<code>P0</code>、<code>P1</code>、<code>O0</code>、<code>O1</code> 的物理列范围。哪些区域存在重叠？又是哪些等待或 Barrier 机制防止重叠区域被过早读取或覆写？</li>
+<li>沿 <code>s_ready</code>、<code>p_o_rescale</code>、<code>p_ready_2</code> 与 <code>o_ready</code> 追踪单个 K/V 块的流转。针对每个 Barrier，指明等待者、贡献到达计数的参与者，以及完成后安全可消费的 Tile。为什么 <code>p_o_rescale</code> 期望 256 次到达？将 <code>P</code> 按因果 64+64 或非因果 96+32 列分两段交接给 PV MMA 获得了怎样的执行重叠？</li>
+<li>负责发射 TMA 与 MMA 指令的 WG3 将其寄存器上限降至每线程 48 个；两个 Softmax Warpgroup（WG0 与 WG1）将其上限提高至 200 个；WG2 使用 64 个。计算四个 128 线程 Warpgroup 的寄存器总预算，并与“给 CTA 内全部线程均分配 200 个寄存器”的方案对比。为什么 Softmax 角色需要最大的寄存器配额？压低 WG3 的上限如何使这一分配成为可能？</li>
+<li>内核已经将自然指数改写为以 2 为底的 <code>exp2</code>，为什么硬件指数通路仍可能成为 Softmax 瓶颈？请解释将元素拆分到硬件 <code>exp2</code> 与基于 FMA 的三次多项式近似这两条通路如何改变执行单元利用率，并指出哪些在线 Softmax 方程保持不变。</li>
+<li>设 <code>SEQ_LEN_Q=6</code>、<code>SEQ_LEN_KV=8</code>，采用右下角对齐的因果掩码。查询位置 0 与位置 5 可见的最大键索引分别是多少？当 <code>BLK_N=4</code> 时，将两个查询对应的各个 K/V 块分类为完全有效、部分有效或跳过。这种差异如何影响因果任务的计算开销与调度顺序？</li>
+<li>设 <code>num_qo_heads=32</code>、<code>num_kv_heads=8</code>、<code>BLK_M=128</code>。计算 <code>GQA_RATIO</code> 与 <code>SEQ_Q_PER_TILE</code>。对于 <code>kv_head_idx=3</code>，将打包行 0、5 与 127 映射为 <code>(序列偏移, 查询头编号)</code>，并解释为何全部 128 行可以共享同一份 K/V Tile。</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gemm-advanced/"><span class="pager-dir">← 上一章 (Ch 14)</span><span class="pager-title">GEMM III：Warp 专业化与 2-CTA</span></a>
+        <a class="pager-card next" href="../appendix-benchmarking/"><span class="pager-dir">下一章 (App A) →</span><span class="pager-title">附录 A：基准测试与剖析</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#算法结构">算法结构</a></li><li class="toc-h2"><a href="#tile-原语数据流">Tile 原语数据流</a></li><li class="toc-h2"><a href="#warp-角色与作用域">Warp 角色与作用域</a></li><li class="toc-h3"><a href="#在角色间重分配寄存器">在角色间重分配寄存器</a></li><li class="toc-h3"><a href="#论文与当前-tirx-kernel-的差异">论文与当前 TIRx Kernel 的差异</a></li><li class="toc-h2"><a href="#代码阅读约定">代码阅读约定</a></li><li class="toc-h3"><a href="#barrier-角色与完成条件">Barrier 角色与完成条件</a></li><li class="toc-h2"><a href="#qkᵀ-mma-与-pv-mma">QKᵀ MMA 与 PV MMA</a></li><li class="toc-h3"><a href="#qkᵀ-mma">QKᵀ MMA</a></li><li class="toc-h3"><a href="#两次-mma-之间的-softmax">两次 MMA 之间的 Softmax</a></li><li class="toc-h3"><a href="#pv-mma">PV MMA</a></li><li class="toc-h2"><a href="#tmem-布局与复用">TMEM 布局与复用</a></li><li class="toc-h2"><a href="#关键-barrier-协议">关键 Barrier 协议</a></li><li class="toc-h3"><a href="#每次-mma-等待的条件">每次 MMA 等待的条件</a></li><li class="toc-h3"><a href="#将逐行状态从-softmax-传递至-wg2">将逐行状态从 Softmax 传递至 WG2</a></li><li class="toc-h2"><a href="#流水线时间线">流水线时间线</a></li><li class="toc-h2"><a href="#重缩放与写回">重缩放与写回</a></li><li class="toc-h2"><a href="#因果掩码">因果掩码</a></li><li class="toc-h2"><a href="#gqa-支持">GQA 支持</a></li><li class="toc-h2"><a href="#tile-调度">Tile 调度</a></li><li class="toc-h2"><a href="#编译与验证">编译与验证</a></li><li class="toc-h2"><a href="#练习题">练习题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

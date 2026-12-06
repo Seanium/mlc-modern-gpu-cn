@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 4 章：跨代 GPU 布局演进（Ampere → Hopper → Blackwell） · 交互精学版 · Modern GPU Programming</title>
+  <meta name="description" content="从寄存器 Fragment 到 SMEM Swizzle 描述符与 TMEM 布局的硬件演化" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../layout-generations/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link active" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 4 · 交互精学版</div>
+        <h1 class="chapter-title">第 4 章：跨代 GPU 布局演进（Ampere → Hopper → Blackwell）</h1>
+        <p class="chapter-subtitle">从寄存器 Fragment 到 SMEM Swizzle 描述符与 TMEM 布局的硬件演化</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../../layout-generations/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>精学导读：一条贯穿三代 GPU 的硬件主线</strong></p>
+<p>数学上，Ampere、Hopper 与 Blackwell 执行的都是同一个矩阵乘累加公式 $D = AB + C$；但在物理硬件上，三代架构围绕<strong>“如何给吞吐量暴涨的 Tensor Core 持续喂数，同时压低寄存器文件（RF）压力”</strong>这一核心矛盾，完成了一次彻底的数据通路重塑：</p>
+<ul>
+<li><strong>Ampere（<code>sm_80</code>）</strong>：<code>mma.sync</code> 全部面向<strong>寄存器</strong>——A、B、C 由单个 Warp（32 线程）的寄存器片段（Register Fragment）输入，D 写回寄存器；依赖 <code>ldmatrix</code> + 手写 XOR Swizzle 衔接 SMEM 与 RF。</li>
+<li><strong>Hopper（<code>sm_90</code>）</strong>：<code>wgmma.mma_async</code> 升级到 Warpgroup（128 线程），通过 64 位<strong>矩阵描述符（Matrix Descriptor）</strong>直接从 SMEM 消费 B（以及 SS 模式下的 A），彻底卸下 SMEM→RF 的 <code>ldmatrix</code> 搬运负担；但累加器 C/D 依然占据大量线程寄存器。</li>
+<li><strong>Blackwell（<code>sm_100</code>）</strong>：<code>tcgen05.mma</code> 保留 SMEM 描述符输入通路，并将累加器 C/D 与块缩放因子（Scale Factor）迁入独立的<strong>张量内存（TMEM）</strong>；寄存器片段退守到 TMEM 与 Epilogue 交界处，通过异步 <code>tcgen05.ld</code> 按需读取。</li>
+</ul>
+</div>
+<h2 id="物理现实tensor-core-布局的三重硬约束">物理现实：Tensor Core 布局的“三重硬约束”</h2>
+<p>线性代数公式</p>
+<p>\[
+D = AB + C
+\]</p>
+<p>隐藏了全部硬件细节：矩阵驻留在哪一级存储、元素按什么字节序排布、哪个硬件单元读取哪一个字节。然而 Tensor Core 指令并不具备动态查表能力——它们严格按照固化在微架构中的地址解释规则去消费寄存器槽位、共享内存偏移和 TMEM 坐标。只要有一个元素的物理坐标与指令预期错位，Tensor Core 就会把它当作另一个矩阵元素参与乘加，直接导致静默数值错误。</p>
+<p>因此，工程上任何一个高性能 Tensor Core 内核的布局设计，都必须同时满足三项约束：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>约束层级</th>
+<th>针对存储层次</th>
+<th>硬件目标</th>
+<th>违背后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>约束 1：访存合并（Coalescing）</strong></td>
+<td>全局内存（GMEM）</td>
+<td>单个 Warp 的访存请求合并为尽可能少、连续对齐的内存事务</td>
+<td>带宽利用率断崖式下跌</td>
+</tr>
+<tr>
+<td><strong>约束 2：无 Bank 冲突（Bank-Conflict-Free）</strong></td>
+<td>共享内存（SMEM）</td>
+<td>同一周期内并发访问分散到不同 4 字节 Bank</td>
+<td>串行化重放（如 8 路冲突导致 8 倍延迟）</td>
+</tr>
+<tr>
+<td><strong>约束 3：指令布局契约（MMA Layout Contract）</strong></td>
+<td>RF / SMEM / TMEM</td>
+<td>每个元素精准落入 MMA 指令硬编码的物理槽位/描述符视图</td>
+<td><strong>计算结果直接错误</strong>（或被迫插入昂贵重排指令）</td>
+</tr>
+</tbody>
+</table></div>
+<p>本章沿用前一章“数据布局”引入的形式化布局记法（<code>S[shape : stride]</code> 与 <code>R[shape : stride]</code>），围绕三个统一问题剖析三代架构的演进：<strong>输入从哪来？累加器放哪去？内核如何向硬件描述布局？</strong></p>
+<pre><code class="hljs language-text">[Ampere  sm_80 ]  GMEM ──(LDG/cp.async)──▶ SMEM ──(ldmatrix)────▶ RF(A,B) ──▶ mma.sync ──▶ RF(C/D) ──(STG)──▶ GMEM
+[Hopper  sm_90 ]  GMEM ──(TMA + Swizzle)─▶ SMEM ──(Descriptor)──────────▶ wgmma.mma_async ──▶ RF(C/D) ──▶ GMEM
+                                           RF(A, RS模式可选) ─────────────▲
+[Blackwell sm_100] GMEM ─(TMA + Swizzle)─▶ SMEM ──(Descriptor)──────────▶ tcgen05.mma ──▶ TMEM(C/D) ─(tcgen05.ld)─▶ RF ─▶ GMEM
+                  GMEM ─(TMA)─▶ SMEM ─(tcgen05.cp)─▶ TMEM(SFA,SFB) ──────▲
+</code></pre>
+<hr>
+<h2 id="第一代范式ampere操作数与累加器全面驻留寄存器">第一代范式（Ampere）：操作数与累加器全面驻留寄存器</h2>
+<p>Ampere 的主力 Tensor Core 指令族为 <code>mma.sync.aligned.m16n8k*</code>。其最鲜明的硬件特征是<strong>全寄存器接口</strong>：A、B、C 三个输入与 D 输出全部以寄存器片段形式分散存储在单个 Warp 的 32 个线程中。</p>
+<p>标准的高性能数据通路如下：</p>
+<pre><code class="hljs language-text">SMEM --ldmatrix--&gt; registers
+registers --mma.sync--&gt; registers
+registers --ordinary store--&gt; SMEM or GMEM
+</code></pre>
+<p>需要注意的是，在 <code>mma.sync</code> 发射执行的那一拍，硬件只检验 32 个线程的寄存器状态，并不关心这些数据是如何装填进去的——<code>ldmatrix</code> 只是最高效的专用搬运指令；使用普通加载指令配合寄存器洗牌（shuffle）构造出相同的寄存器分布，在语义上完全等价。</p>
+<h3 id="mmasyncalignedm16n8k16-坐标代数与位级推导"><code>mma.sync.aligned.m16n8k16</code> 坐标代数与位级推导</h3>
+<p>以行主序 A、列主序 B、输入 <code>fp16</code>/<code>bf16</code>、累加 <code>fp32</code> 的 <code>mma.sync.aligned.m16n8k16</code> 为例，单个 Warp 协同完成：</p>
+<p>\[
+D_{16\times8}=A_{16\times16}B_{16\times8}+C_{16\times8}.
+\]</p>
+<p>每个线程的 Lane ID $l \in \{0, 1, \dots, 31\}$ 是一个 5 位二进制数 $b_4 b_3 b_2 b_1 b_0$。PTX 规范将其拆分为高 3 位的<strong>组号 $g$</strong> 和低 2 位的<strong>组内位置 $t$</strong>：</p>
+<p>\[
+g = l \mathbin{//} 4 = (l \gg 2) \in \{0,\dots,7\}, \qquad
+t = l \bmod 4 = (l \mathbin{\&} 3) \in \{0,1,2,3\}.
+\]</p>
+<figure class="book-figure"><img src="../../assets/images/mma_m16n8k16_fragment_en.svg" alt="mma.sync.m16n8k16 的 C/D 寄存器片段映射：每 4 个 Lane 组成一组，每个 Lane 在两行中各持有一对相邻列" loading="lazy" /><figcaption>mma.sync.m16n8k16 的 C/D 寄存器片段映射：每 4 个 Lane 组成一组，每个 Lane 在两行中各持有一对相邻列</figcaption></figure>
+<p>观察上图，C/D 的 <code>16x8</code> 映射规律极其规整：</p>
+<ol>
+<li><strong>按行分组</strong>：32 个 Lane 分为 8 组（$g=0\dots7$），第 $g$ 组同时掌管上半块的第 $g$ 行与下半块的第 $g+8$ 行（图中以相同底色相连）。</li>
+<li><strong>按列切分</strong>：同组 4 个线程（$t=0\dots3$）把 8 列分成 4 对相邻列，位置 $t$ 持有第 $2t$ 列与第 $2t+1$ 列。</li>
+</ol>
+<p>因此，Lane $l$ 持有的 4 个 <code>fp32</code> 累加器坐标为：</p>
+<p>\[
+(g, 2t),\qquad (g, 2t+1),\qquad (g+8, 2t),\qquad (g+8, 2t+1).
+\]</p>
+<p>以图中黑框高亮的 <strong>Lane 5</strong>（二进制 <code>001_01</code>）为例：$g = 5 \mathbin{//} 4 = 1$，$t = 5 \bmod 4 = 1$，立即得出其负责的四个 C/D 元素为：</p>
+<p>\[
+(1, 2),\quad (1, 3),\quad (9, 2),\quad (9, 3).
+\]</p>
+<p>同样基于 $(g, t)$，我们可以把 A、B、C/D 三个矩阵在单个 Lane 中的寄存器布局汇总为一张完整的硬件映射表：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>矩阵</th>
+<th>形状 &amp; 数据类型</th>
+<th>单 Lane 元素数</th>
+<th>单 Lane 32 位寄存器数</th>
+<th>寄存器到矩阵坐标的映射规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>A</strong></td>
+<td>$16\times 16$，<code>fp16</code>/<code>bf16</code>（行主序）</td>
+<td>8 个（两两打包）</td>
+<td>4 个（<code>r0</code>–<code>r3</code>）</td>
+<td><code>r0</code>: $(g, 2t+\{0,1\})$，<code>r1</code>: $(g+8, 2t+\{0,1\})$<br><code>r2</code>: $(g, 2t+\{8,9\})$，<code>r3</code>: $(g+8, 2t+\{8,9\})$</td>
+</tr>
+<tr>
+<td><strong>B</strong></td>
+<td>$16\times 8$，<code>fp16</code>/<code>bf16</code>（列主序）</td>
+<td>4 个（两两打包）</td>
+<td>2 个（<code>r0</code>–<code>r1</code>）</td>
+<td><code>r0</code>: $(2t+\{0,1\}, g)$<br><code>r1</code>: $(2t+\{8,9\}, g)$</td>
+</tr>
+<tr>
+<td><strong>C / D</strong></td>
+<td>$16\times 8$，<code>fp32</code></td>
+<td>4 个（每元素 1 个寄存器）</td>
+<td>4 个（<code>r0</code>–<code>r3</code>）</td>
+<td><code>r0</code>: $(g, 2t)$，<code>r1</code>: $(g, 2t+1)$<br><code>r2</code>: $(g+8, 2t)$，<code>r3</code>: $(g+8, 2t+1)$</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>为什么 A、B、C 复用同一套 $(g, t)$ 坐标拆分？</strong></p>
+<p>仔细观察上表：对于矩阵 A，每个 Lane 在两个 M 坐标（$g$ 与 $g+8$）上，分别持有 K 维度的前半段 $2t+\{0,1\}$ 与后半段 $2t+\{8,9\}$；对于矩阵 B，组号 $g$ 转为决定列号 $n$，而 $t$ 与寄存器号共同索引同样的 K 维度切分 $2t+\{0,1\}$ 与 $2t+\{8,9\}$。这意味着整个 <code>16x8x16</code> 矩阵乘法被自然分解为多个 <code>8x8</code> 子原子块，硬件内部只需在固定 4 线程小组内做局部交叉路由即可完成乘加归约，极大简化了 Tensor Core 内部数据总线布线。</p>
+</div>
+<h4>用 TIRx 布局记法精确表达 <code>8x8</code> 原子</h4>
+<p>C/D 的前 8 行构成一个标准的 <code>8x8</code> 局部原子模式，用前一章的记法可写作：</p>
+<pre><code class="hljs language-text">S[(8, 4, 2) : (4@laneid, 1@laneid, 1@reg)]
+</code></pre>
+<p>其三维逻辑坐标与物理索引的转换关系为：</p>
+<pre><code class="hljs language-text"># 逻辑坐标语义
+(row, column_pair, element_in_pair)
+
+# 从二维矩阵坐标 (row, col) 映射到原子坐标
+(row, col // 2, col % 2)
+
+# 由步长 (4@laneid, 1@laneid, 1@reg) 展开的物理寻址公式
+lane_id = row * 4 + col // 2
+slot    = col % 2
+</code></pre>
+<p>代入 Lane 5 的两个上半块元素 <code>(1, 2)</code> 与 <code>(1, 3)</code> 验证：</p>
+<ul>
+<li>坐标 <code>(1, 2)</code> $\to$ 原子坐标 <code>(1, 1, 0)</code> $\to$ <code>lane_id = 1*4 + 1 = 5</code>，<code>slot = 0</code>。</li>
+<li>坐标 <code>(1, 3)</code> $\to$ 原子坐标 <code>(1, 1, 1)</code> $\to$ <code>lane_id = 1*4 + 1 = 5</code>，<code>slot = 1</code>。</li>
+</ul>
+<p>完整的 <code>16x8</code> C/D 片段在 M 维度上堆叠了两个这样的 <code>8x8</code> 原子（即把 <code>row</code> 再外扩一层长度为 2、步长为 <code>2@reg</code> 的维度）。这里的 <code>8x8</code> 原子是布局描述上的模块化积木，硬件执行时仍然是一条完整的 <code>mma.m16n8k16</code> 指令。</p>
+<h3 id="ldmatrix解耦地址提供与数据接收"><code>ldmatrix</code>：解耦“地址提供”与“数据接收”</h3>
+<p>为了将 SMEM 中的分块零额外开销地装入上述 <code>8x8</code> 寄存器片段，Ampere 提供了 Warp 协同指令 <code>ldmatrix</code>：</p>
+<pre><code class="hljs language-text">ldmatrix.sync.aligned.m8n8.x1.shared.b16
+ldmatrix.sync.aligned.m8n8.x2.shared.b16
+ldmatrix.sync.aligned.m8n8.x4.shared.b16
+</code></pre>
+<p>理解 <code>ldmatrix</code> 最核心的要点是<strong>双角色分离</strong>：</p>
+<ol>
+<li><strong>地址提供者（Address Provider）</strong>：<code>.x1</code>、<code>.x2</code>、<code>.x4</code> 分别加载 1、2、4 个 <code>8x8</code> 矩阵（每个元素 16 位）。第 <code>m</code> 个矩阵的第 <code>r</code> 行首地址由 Lane <code>m*8 + r</code> 提供：
+<ul>
+<li><code>.x1</code>：仅 Lane <code>0–7</code> 的地址指针有效（其余 Lane 指针被忽略）。</li>
+<li><code>.x2</code>：Lane <code>0–15</code> 提供 2 个矩阵共 16 个行基址。</li>
+<li><code>.x4</code>：全部 32 个 Lane 提供 4 个矩阵共 32 个行基址（正好一次填满 <code>mma.m16n8k16</code> 所需的全部 4 个 A 寄存器！）。</li>
+</ul>
+</li>
+<li><strong>数据接收者（Data Receiver）</strong>：无论哪种变体，加载出来的每个 <code>8x8</code> 矩阵（共 64 个 <code>b16</code> 元素）都会<strong>均匀分发给全部 32 个线程</strong>。每个 Lane $l$ 接收 2 个相邻 <code>fp16</code> 元素并打包入 1 个 32 位寄存器：</li>
+</ol>
+<pre><code class="hljs language-text">row  = l // 4
+cols = 2 * (l % 4), 2 * (l % 4) + 1
+</code></pre>
+<p>例如第 0 行的 8 个元素依次分发给 Lane 0–3（Lane 0 拿第 0–1 列，Lane 1 拿第 2–3 列，依此类推）。若指令附加 <code>.trans</code> 限定符，硬件会在搬运途中顺便完成 <code>8x8</code> 块内转置，直接以列主序装入寄存器片段（这正是 <code>mma.m16n8k16</code> 加载 B 矩阵的常见手法）。</p>
+<figure class="book-figure"><img src="../../assets/images/ldstmatrix.svg" alt="ldmatrix 将 8x8 共享内存分块加载为 Warp 寄存器片段；反向的 stmatrix 路径从 Hopper sm_90 及后续架构开始提供" loading="lazy" /><figcaption>ldmatrix 将 8x8 共享内存分块加载为 Warp 寄存器片段；反向的 stmatrix 路径从 Hopper sm_90 及后续架构开始提供</figcaption></figure>
+<p>图中反向箭头标注的 <code>stmatrix</code> 是 Hopper（<code>sm_90</code>）新增的对称指令，用于把寄存器片段直接存回共享内存；在 Ampere 上则没有 <code>stmatrix</code>，尾声写回必须依靠普通逐线程存储指令配合 Warp Shuffle 或局部重排完成。</p>
+<h3 id="共享内存-bank-冲突与-xor-swizzle-的数学必然性">共享内存 Bank 冲突与 XOR Swizzle 的数学必然性</h3>
+<p>在 Ampere 的 SMEM 暂存环节中，写入与读取存在天然的访问方向冲突：</p>
+<ul>
+<li><strong>写入端</strong>（GMEM $\to$ SMEM）：线程沿行方向写入连续元素，天然分散在不同 Bank。</li>
+<li><strong>读取端</strong>（<code>ldmatrix</code>）：指令一次取 8 行地址并发读取 8 行中的对应列元素，属于<strong>跨行访问</strong>。</li>
+</ul>
+<p>以 <code>(8, 64)</code> 的 <code>float16</code> 分块为例做一次精确的 Bank 编号计算：</p>
+<ul>
+<li>每行元素占 $64 \times 2 = 128\text{ 字节}$。</li>
+<li>GPU 共享内存共有 32 个 4 字节宽的 Bank，一整轮 Bank 循环恰好覆盖 $32 \times 4 = 128\text{ 字节}$。</li>
+<li>于是第 $r$ 行、第 $c$ 个 4 字节字（含 2 个 <code>fp16</code>）所在的 Bank 编号为：</li>
+</ul>
+<p>\[
+\text{bank}(r, c) = \left(\frac{r \times 128 + 4c}{4}\right) \bmod 32 = (32r + c) \bmod 32 = c \bmod 32.
+\]</p>
+<p>结果与行号 $r$ 完全无关！当 <code>ldmatrix</code> 同时读取第 $0 \dots 7$ 行的第 0 列（$c=0$）时，8 个访问请求全部命中 <strong>Bank 0</strong>，触发严重的 <strong>8 路 Bank 冲突（8-way conflict）</strong>。</p>
+<p>解决办法是前一章推导的 <strong>XOR Swizzle</strong>：对物理列块索引施加按行异或变换（例如以 16 字节为单位，<code>phys_col_chunk = col_chunk ^ row</code>）。由于同一行内 <code>row</code> 为常数，异或是双射置换，连续行写入依然零冲突覆盖不同 Bank；而当 <code>ldmatrix</code> 固定逻辑列 <code>col_chunk</code> 跨 8 行读取时，<code>row</code> 遍历 <code>0..7</code> 将物理列块打散到 8 个不同的 16 字节段（对应完全不重叠的 Bank 集合），8 路冲突瞬间清零。</p>
+<figure class="book-figure"><img src="../../assets/images/swizzle_conflict.svg" alt="在普通行主序分块中，行写入分散在各个 Bank 上，但列读取会全部撞在同一个 Bank 上；XOR Swizzle 在不牺牲合并行写入的前提下，将列读取均匀打散到不同 Bank" loading="lazy" /><figcaption>在普通行主序分块中，行写入分散在各个 Bank 上，但列读取会全部撞在同一个 Bank 上；XOR Swizzle 在不牺牲合并行写入的前提下，将列读取均匀打散到不同 Bank</figcaption></figure>
+<hr>
+<h2 id="第二代范式hopperwgmma-与共享内存描述符直读">第二代范式（Hopper）：WGMMA 与共享内存描述符直读</h2>
+<p>在 Ampere 上，随着 Tensor Core 算力飙升，每个周期需要吞吐海量 A/B 数据，如果仍然全部经由 <code>ldmatrix</code> 中转到寄存器文件，不仅浪费宝贵的寄存器容量，还会打满 RF 读端口带宽。Hopper 为此做出了架构级跃迁。</p>
+<h3 id="warpgroup-协同与-ss-rs-两种模式">Warpgroup 协同与 SS / RS 两种模式</h3>
+<p>Hopper 将单条 MMA 指令的协同范围从 1 个 Warp（32 线程）扩大为 1 个 <strong>Warpgroup</strong>（4 个连续 Warp，共 128 个线程），执行异步指令 <code>wgmma.mma_async</code>。</p>
+<p>输入路径被彻底重构：操作数 <strong>B 始终通过矩阵描述符直接从 SMEM 读取</strong>；操作数 <strong>A 可以来自 SMEM（SS 模式），也可以来自寄存器（RS 模式）</strong>：</p>
+<pre><code class="hljs language-text">SS: A from SMEM, B from SMEM -&gt; wgmma -&gt; register accumulator
+RS: A from registers, B from SMEM -&gt; wgmma -&gt; register accumulator
+</code></pre>
+<ul>
+<li><strong>SS 模式</strong>（GEMM 主流路径）：A、B 均不经过 <code>ldmatrix</code>、不占用输入寄存器，Tensor Core 直接从 SMEM 取数，极大释放了寄存器空间并消除 RF 读带宽瓶颈。</li>
+<li><strong>RS 模式</strong>（如 FlashAttention 中第二阶段 $P \times V$）：当 A 本身是前一步刚在寄存器中算完的中间结果（如 Softmax 后的概率矩阵 $P$）时，无需绕道写回 SMEM，直接从寄存器送入 WGMMA。</li>
+</ul>
+<h3 id="64-bit-矩阵描述符matrix-descriptor深度解析">64-bit 矩阵描述符（Matrix Descriptor）深度解析</h3>
+<p>既然 Tensor Core 要直接去 SMEM 取数，内核就必须把共享内存里的物理布局压缩进一个 <strong>64 位寄存器值</strong>——即<strong>矩阵描述符</strong>，作为寻址配方传给 <code>wgmma.mma_async</code>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>描述符字段</th>
+<th>编码单位 / 含义</th>
+<th>硬件作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>matrix start address</code></td>
+<td>16 字节为单位（实际地址右移 4 位）</td>
+<td>指向该矩阵分块在 SMEM 中的起始字节</td>
+</tr>
+<tr>
+<td><code>leading dimension byte offset</code> (<code>ldo</code>)</td>
+<td>16 字节为单位</td>
+<td>沿主维度（leading dimension）跳到下一个数据组的字节偏移</td>
+</tr>
+<tr>
+<td><code>stride dimension byte offset</code> (<code>sdo</code>)</td>
+<td>16 字节为单位</td>
+<td>沿步长维度（stride dimension）跳到下一个数据组的字节偏移</td>
+</tr>
+<tr>
+<td><code>matrix base offset</code></td>
+<td>Swizzle 周期内对齐偏移</td>
+<td>标定矩阵起点在重复 Swizzle 模式中的相对位置；对齐到模式边界时为 <code>0</code></td>
+</tr>
+<tr>
+<td><code>swizzle mode</code></td>
+<td>枚举：None / 32B / 64B / 128B</td>
+<td>指定硬件自动解 Swizzle 时使用的原子宽度与 XOR 置换规则</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>工程易错点：K-major Swizzle 模式下的 <code>ldo</code> 与 <code>sdo</code></strong></p>
+<p>三个地址/偏移字段均以 <strong>16 字节</strong>为编码粒度（例如编码值 <code>1</code> 代表 <code>16</code> 字节，编码值 <code>64</code> 代表 <code>1024</code> 字节）。具体哪一个矩阵维度对应 leading 还是 stride，由 <strong>major mode（K-major 或 MN-major）</strong> 与 <strong>swizzle mode</strong> 共同决定：</p>
+<ul>
+<li>在带 Swizzle 的 <strong>K-major</strong> 布局下，K 方向紧贴原子内部固定排布，因此 <code>ldo</code> 取固定编码 <strong><code>1</code></strong>；</li>
+<li>沿 M（或 N）方向每跨越一个 <strong>8 行数据组</strong>，硬件使用 <code>sdo</code> 计算下一个 8 行组的起始偏移；</li>
+<li>定位到目标 8 行原子后，硬件直接按 <code>swizzle mode</code> 内置的 XOR 规则还原字节地址，内核<strong>再也不用像 Ampere 那样手写每次访存的异或地址逻辑</strong>。</li>
+</ul>
+</div>
+<p>下图直观展示了 K-major 128 字节 Swizzle 的定位流程：K 水平展开、M 垂直展开，每个彩色块是一个 8 行 $\times$ 128 字节（总计 1024 字节）的 Swizzle 原子。左上角黑点为 <code>start_address</code>，沿 K 方向由固定原子布局决定（<code>ldo = 1</code>），沿 M 方向每下移 8 行则累加一次 <code>sdo</code> 进入下一个 8 行组，组内精确字节由 128B XOR 置换自动解码。</p>
+<figure class="book-figure"><img src="../../assets/images/wgmma_descriptor_kmajor.svg" alt="对于 K-major 128 字节 Swizzle，矩阵描述符使用起始地址和 `sdo` 定位 8 行数据组；再由固定的原子布局与 XOR Swizzle 确定内部字节位置" loading="lazy" /><figcaption>对于 K-major 128 字节 Swizzle，矩阵描述符使用起始地址和 <code>sdo</code> 定位 8 行数据组；再由固定的原子布局与 XOR Swizzle 确定内部字节位置</figcaption></figure>
+<p><strong>TMA 与 WGMMA 的布局契约</strong>：TMA（负责 GMEM $\to$ SMEM 写入）和 WGMMA（负责 SMEM $\to$ Tensor Core 读取）使用的是各自独立的描述符结构，但二者必须描述<strong>完全一致的物理排布</strong>。如果 TMA 写入时指定了 128B Swizzle，WGMMA 描述符也必须配置为 128B Swizzle 且 <code>matrix base offset</code> 匹配；任何不匹配都不会触发硬件报错，只会让 Tensor Core 默默读入错乱的字节。</p>
+<h3 id="hopper-的遗留瓶颈累加器仍困于寄存器">Hopper 的遗留瓶颈：累加器仍困于寄存器</h3>
+<p>虽然 WGMMA 解放了输入端，但累加器 C/D 依然静态分布在整个 Warpgroup 128 个线程的寄存器文件中，指令形状与累加数据类型决定了每个线程必须长期持有的累加器寄存器数（在大型 Tile 如 <code>M=64, N=256, fp32</code> 下，每线程仅累加器就要消耗 128 个 32 位寄存器！）。</p>
+<p>这也使得 Hopper 内核必须同时维护<strong>两套异构布局表示</strong>：</p>
+<ol>
+<li><strong>矩阵描述符</strong>：描述位于 SMEM 中的 B 与 SS 模式的 A；</li>
+<li><strong>逐线程寄存器片段</strong>：描述 RS 模式的 A 以及全部 C/D 累加器（供 Epilogue 消费）。</li>
+</ol>
+<hr>
+<h2 id="第三代范式blackwell累加器与缩放因子全面入驻-tmem">第三代范式（Blackwell）：累加器与缩放因子全面入驻 TMEM</h2>
+<p>Blackwell（<code>sm_100</code>）进一步回答了 Hopper 留下的终极问题：既然 MMA 吞吐继续翻倍、累加器体积已令寄存器文件不堪重负，为什么不给 Tensor Core 单独配一块专属片上存储？答案就是 <strong>Tensor Memory（TMEM）</strong>。</p>
+<h3 id="tcgen05mma-与-tmem-异步数据通路"><code>tcgen05.mma</code> 与 TMEM 异步数据通路</h3>
+<p>Blackwell 保留了 Hopper 基于描述符的 SMEM 输入通路：<code>tcgen05.mma</code> 继续通过描述符从 SMEM 读取 A 和 B（部分模式也允许 A 直接来自 TMEM）。决定性的架构变革在于<strong>累加器 C/D 彻底迁出线程寄存器、驻留在 TMEM 中</strong>：</p>
+<pre><code class="hljs language-text">A/B in SMEM --tcgen05.mma--&gt; C/D in TMEM
+C/D in TMEM --tcgen05.ld--&gt; register fragment --store--&gt; GMEM
+</code></pre>
+<p>完整同步时序必须严格遵循<strong>两段式异步屏障</strong>：</p>
+<ol>
+<li>发射异步的 <code>tcgen05.mma</code>；</li>
+<li>等待 MMA 完成（例如通过 <code>mbarrier</code> / commit 机制确认 TMEM 中的累加器已就绪）；</li>
+<li>尾声阶段发射异步的 <code>tcgen05.ld</code>，将 TMEM 中的结果搬回线程寄存器片段；</li>
+<li>执行 <code>tcgen05.wait::ld</code> 确保寄存器数据落地，再执行尾声计算与全局内存写回。</li>
+</ol>
+<p>其中最核心的布局约束是<strong>读写坐标一致性</strong>：<code>tcgen05.mma</code> 将元素 $(m, n)$ 写入到哪一个 <code>(TLane, TCol)</code> 坐标，尾声的 <code>tcgen05.ld</code> 就必须采用匹配的形状与坐标把该元素读入对应的线程寄存器。</p>
+<h3 id="块缩放-mmablock-scaled-mma与双通道数据流">块缩放 MMA（Block-Scaled MMA）与双通道数据流</h3>
+<p>对于低精度块缩放格式（如 MXFP8 / NVFP4），Blackwell 引入了块缩放 MMA，需要额外输入两张缩放因子矩阵：</p>
+<pre><code class="hljs language-text">SFA(M, SFK)   # SFA[m, sfk] 缩放 A 的第 m 行、第 sfk 个 K 缩放块
+SFB(N, SFK)   # SFB[n, sfk] 缩放 B 的第 n 列、第 sfk 个 K 缩放块
+</code></pre>
+<blockquote>
+<p><strong>记法对照提醒</strong>：本书沿用前一章的逻辑索引顺序 <code>SFB(N, SFK)</code>（行索引对应输出列 $n$，列索引对应 K 缩放块 <code>sfk</code>）；而在 NVIDIA PTX 官方文档表格中，同一个 B 侧缩放矩阵写作 <code>SFB[sfk, n]</code>，形状记为 <code>SFB_M x N</code>。二者描述的是同一组数学量，阅读 PTX 手册时需注意转置记法差异。</p>
+</blockquote>
+<p>因为 TMA 只能把数据从 GMEM 搬到 SMEM，而 <code>tcgen05.mma</code> 要求缩放因子必须位于 TMEM，所以 A/B 与 SFA/SFB 走出了两条并行的搬运通道——缩放因子多了一步 <code>tcgen05.cp</code>：</p>
+<pre><code class="hljs language-text">A, B:     GMEM --TMA--&gt; SMEM --tcgen05.mma--&gt; Tensor Core
+SFA, SFB: GMEM --TMA--&gt; SMEM --tcgen05.cp--&gt; TMEM --tcgen05.mma--&gt; Tensor Core
+</code></pre>
+<h3 id="完整推导tcgen05cp-如何把缩放因子写入-tmem">完整推导：<code>tcgen05.cp</code> 如何把缩放因子写入 TMEM</h3>
+<p>衔接前一章“在 TMEM 中跨 Warp 广播缩放因子”以 <code>M=128, SFK=4</code> 推导出的完整布局：</p>
+<pre><code class="hljs language-text">S[(4, 32, 4) : (4@TCol, 1@TLane, 1@TCol)]
++ R[4 : 32@TLane]
+</code></pre>
+<p>我们把这一布局公式拆成<strong>基础打包层 <code>S[...]</code></strong> 与<strong>跨 Warp 多播层 <code>R[...]</code></strong> 两步彻底展开：</p>
+<ol>
+<li><strong>逻辑坐标拆解</strong>：将 $M = 128$ 行拆为 4 个 32 行分组，即 $m = 32 \cdot \text{Mgroup} + \text{lane}$，其中 $\text{Mgroup} \in \{0,1,2,3\}$，$\text{lane} \in \{0,\dots,31\}$，缩放块索引 $\text{sfk} \in \{0,1,2,3\}$。</li>
+<li><strong>8-bit 逻辑 TCol 到 32-bit 硬件 TCol 的映射</strong>：在带类型的 TIRx 布局中，<code>@TCol</code> 步长按缓冲区元素（此处为 8-bit 缩放因子）计量。代入步长 <code>(4@TCol, 1@TLane, 1@TCol)</code> 得：</li>
+</ol>
+<p>\[
+\text{logical\_TCol} = 4 \cdot \text{Mgroup} + \text{sfk}, \qquad \text{base\_TLane} = \text{lane}.
+\]</p>
+<p>由于每个硬件 TMEM 列单元（<code>hardware_TCol</code>）宽度为 <strong>32 位（4 字节）</strong>，恰好打包 4 个连续的 8-bit 缩放因子，因此物理硬件位置为：</p>
+<p>\[
+\text{hardware\_TCol} = (4 \cdot \text{Mgroup} + \text{sfk}) \mathbin{//} 4 = \text{Mgroup},
+\]
+\[
+\text{byte\_in\_word} = (4 \cdot \text{Mgroup} + \text{sfk}) \bmod 4 = \text{sfk}.
+\]</p>
+<p>也就是说，同一个 <code>Mgroup</code> 的 4 个 K 缩放因子恰好紧凑打包进同一个 32 位硬件 TCol 字的 4 个字节里！
+3. <strong>跨 Warp 窗口多播（<code>R[4 : 32@TLane]</code>）</strong>：<code>tcgen05.cp</code> 的 <code>.32x128b.warpx4</code> 变体将上述 32-Lane 基础分块同时多播写入到 TMEM 的 4 个 32-Lane 窗口中：</p>
+<p>\[
+\text{TLane}_w = \text{lane} + 32 \cdot w, \qquad w \in \{0, 1, 2, 3\}.
+\]</p>
+<h3 id="scalevec-字内复制与三层复用辨析"><code>scale_vec</code> 字内复制与三层复用辨析</h3>
+<p>进入 TMEM 之后，在每一个 <strong>32 位 TMEM 字（4 字节）内部</strong>还存在一层独立的布局规则，由指令限定符 <code>scale_vec</code> 控制：</p>
+<pre><code class="hljs language-text">scale_vec::1X: [SF0, SF0, SF0, SF0]
+scale_vec::2X: [SF0, SF1, SF0, SF1]
+scale_vec::4X: [SF0, SF1, SF2, SF3]
+</code></pre>
+<p><code>tcgen05.mma</code> 通过指令参数 <code>SFA_ID</code> / <code>SFB_ID</code> 选择字内的哪一份副本生效：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><code>scale_vec</code> 模式</th>
+<th>32 位字内字节排布</th>
+<th>逻辑缩放因子数</th>
+<th>合法的 <code>SFA_ID</code> / <code>SFB_ID</code></th>
+<th>选择含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>scale_vec::1X</code></td>
+<td><code>[SF0, SF0, SF0, SF0]</code></td>
+<td>1 个（重复 4 次）</td>
+<td><code>0, 1, 2, 3</code></td>
+<td>选择对应字节偏移 0/1/2/3</td>
+</tr>
+<tr>
+<td><code>scale_vec::2X</code></td>
+<td><code>[SF0, SF1, SF0, SF1]</code></td>
+<td>2 个（重复 2 次）</td>
+<td><code>0</code> 或 <code>2</code></td>
+<td><code>0</code> 选低半字（bytes 0–1），<code>2</code> 选高半字（bytes 2–3）</td>
+</tr>
+<tr>
+<td><code>scale_vec::4X</code></td>
+<td><code>[SF0, SF1, SF2, SF3]</code></td>
+<td>4 个（全不重复）</td>
+<td>仅 <code>0</code></td>
+<td>全部 4 字节同时参与 4 个 K 块缩放</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/images/sf_scale_vec.svg" alt="`scale_vec` 打包方式：1X 将单个缩放因子在 4 个字节内重复，2X 重复一对缩放因子，4X 则存放四个不同的 K 块缩放因子" loading="lazy" /><figcaption><code>scale_vec</code> 打包方式：1X 将单个缩放因子在 4 个字节内重复，2X 重复一对缩放因子，4X 则存放四个不同的 K 块缩放因子</figcaption></figure>
+<div class="callout"><p><strong>务必区分三个完全独立的“复用/复制”概念</strong></p>
+<p>初学 Blackwell 块缩放 MMA 时，极易把以下三件事混为一谈：</p>
+<ol>
+<li><strong>字内字节复制（<code>scale_vec::{1X,2X,4X}</code>）</strong>：发生在单个 <strong>32 位 TMEM 字内部</strong>，用冗余字节填满 4 字节字并由 <code>SFA_ID</code>/<code>SFB_ID</code> 索引。</li>
+<li><strong>跨 Lane 窗口多播（<code>R[4 : 32@TLane]</code>）</strong>：发生在 TMEM 的 <strong>128 条 Lane 之间</strong>，由 <code>tcgen05.cp.32x128b.warpx4</code> 将同一份 32-Lane 缩放分块复制到 4 个 32-Lane 窗口。</li>
+<li><strong>K 块内数学广播（Mathematical Reuse）</strong>：发生在<strong>乘加计算语义层面</strong>——单个缩放因子对同一个缩放块内的全部 K 个矩阵元素（如 16 或 32 个元素）统一生效。</li>
+</ol>
+</div>
+<hr>
+<h2 id="三代架构数据布局全景演进对比">三代架构数据布局全景演进对比</h2>
+<h3 id="核心数据通路与硬件特性演进表">核心数据通路与硬件特性演进表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>对比维度</th>
+<th>Ampere（<code>sm_80</code>）</th>
+<th>Hopper（<code>sm_90</code>）</th>
+<th>Blackwell（<code>sm_100</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>主力 MMA 指令</strong></td>
+<td><code>mma.sync.aligned.m16n8k*</code></td>
+<td><code>wgmma.mma_async</code></td>
+<td><code>tcgen05.mma</code></td>
+</tr>
+<tr>
+<td><strong>执行协同粒度</strong></td>
+<td>1 Warp（32 线程，同步）</td>
+<td>1 Warpgroup（4 Warps = 128 线程，异步）</td>
+<td>单线程/单 CTA 或 2-CTA 协同发射（异步，操作独立 TMEM）</td>
+</tr>
+<tr>
+<td><strong>A 操作数来源</strong></td>
+<td>寄存器片段（RF）</td>
+<td>SMEM（SS 模式）或 RF（RS 模式）</td>
+<td>主要 SMEM；部分模式支持 TMEM</td>
+</tr>
+<tr>
+<td><strong>B 操作数来源</strong></td>
+<td>寄存器片段（RF）</td>
+<td>始终 SMEM</td>
+<td>主要 SMEM</td>
+</tr>
+<tr>
+<td><strong>累加器 C/D 载体</strong></td>
+<td>逐线程寄存器片段（RF）</td>
+<td>逐线程寄存器片段（RF）</td>
+<td><strong>独立张量内存（TMEM）</strong></td>
+</tr>
+<tr>
+<td><strong>块缩放因子载体</strong></td>
+<td>不适用</td>
+<td>不适用</td>
+<td><strong>TMEM</strong>（经 TMA $\to$ SMEM $\to$ <code>tcgen05.cp</code> 写入）</td>
+</tr>
+<tr>
+<td><strong>SMEM $\to$ MMA 衔接指令</strong></td>
+<td><code>ldmatrix.sync.aligned.m8n8.x{1,2,4}</code></td>
+<td>无（WGMMA 通过 64-bit 描述符直读 SMEM）</td>
+<td>无（<code>tcgen05.mma</code> 通过描述符直读 SMEM）</td>
+</tr>
+<tr>
+<td><strong>SMEM Swizzle 处理方式</strong></td>
+<td>内核显式手写 XOR 地址计算</td>
+<td>硬件通过描述符 <code>swizzle mode</code>（None/32B/64B/128B）自动解码</td>
+<td>沿用描述符硬件自动解码 + TMEM 布局原语</td>
+</tr>
+<tr>
+<td><strong>结果写回 / Epilogue 路径</strong></td>
+<td>RF 片段 $\to$ 普通存储 / Warp Shuffle $\to$ SMEM/GMEM</td>
+<td>RF 片段 $\to$ <code>stmatrix</code>（可选）或普通存储 $\to$ SMEM/GMEM</td>
+<td>TMEM $\xrightarrow{\text{tcgen05.ld + wait::ld}}$ RF 片段 $\to$ 存储到 SMEM/GMEM</td>
+</tr>
+<tr>
+<td><strong>寄存器文件（RF）压力特征</strong></td>
+<td><strong>极高</strong>：A、B、C/D 全部挤占 RF</td>
+<td><strong>中高</strong>：卸载了 SMEM 输入，但大型 C/D 累加器仍重度占用 RF</td>
+<td><strong>大幅释放</strong>：A、B 在 SMEM，C/D 在 TMEM，RF 仅在 Epilogue 边界瞬态承载</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="逐线程寄存器片段的角色变迁">逐线程寄存器片段的角色变迁</h3>
+<p>纵观三代架构，逐线程寄存器片段并没有消失，而是完成了从“全场主角”到“边界接口”的战略转移：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>架构代际</th>
+<th>寄存器片段承担的核心职责</th>
+<th>典型构建/消费指令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Ampere</strong></td>
+<td>全程承载输入 A/B 与计算期累加器 C/D</td>
+<td><code>ldmatrix</code> 构建输入片段 $\to$ <code>mma.sync</code> 读写片段 $\to$ 普通存储写回</td>
+</tr>
+<tr>
+<td><strong>Hopper</strong></td>
+<td>仅承载计算期累加器 C/D（以及 RS 模式下的 A）</td>
+<td><code>wgmma.mma_async</code> 写入累加片段 $\to$ Epilogue / <code>stmatrix</code> 消费</td>
+</tr>
+<tr>
+<td><strong>Blackwell</strong></td>
+<td>退守 <strong>TMEM 与 Epilogue 的交界处</strong>，计算期间不持有累加器</td>
+<td><code>tcgen05.ld</code> 从 TMEM 装载片段（支持 <code>m8n8</code> 之外的多种形状）$\to$ Epilogue 写回；反向可用 <code>tcgen05.st</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="核函数开发者的生产者-消费者布局契约检查清单">核函数开发者的“生产者-消费者布局契约”检查清单</h3>
+<p>编写任意一代 Tensor Core 内核时，必须沿着数据流逐跳核验上一跳的写入布局是否与下一跳的读取布局严格一致：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>数据跳（Producer $\to$ Consumer）</th>
+<th>必须对齐的布局契约</th>
+<th>错配的典型后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GMEM 写入 $\to$ SMEM <code>ldmatrix</code>（Ampere）</td>
+<td>行步长、元素宽度与 XOR Swizzle 映射完全一致</td>
+<td>Swizzle 错位导致数值错误；无 Swizzle 导致 8 路 Bank 冲突</td>
+</tr>
+<tr>
+<td><code>ldmatrix</code> $\to$ <code>mma.sync</code>（Ampere）</td>
+<td><code>.x1/.x2/.x4</code>、<code>.trans</code> 以及寄存器排列顺序与 $(g, t)$ 规范一致</td>
+<td>Tensor Core 读错行列，结果错误</td>
+</tr>
+<tr>
+<td>TMA 写入 $\to$ WGMMA / <code>tcgen05.mma</code> 描述符</td>
+<td>两者 <code>swizzle mode</code>（32B/64B/128B）、major mode 与 <code>base offset</code> 一致</td>
+<td>静默读入错乱字节，无硬件异常</td>
+</tr>
+<tr>
+<td><code>tcgen05.mma</code> $\to$ <code>tcgen05.ld</code>（Blackwell）</td>
+<td>累加器写入与读出的 <code>(TLane, TCol)</code> 形状与异步等待顺序（先等 MMA，再 <code>tcgen05.wait::ld</code>）一致</td>
+<td>竞态读脏数据或输出矩阵行列错乱</td>
+</tr>
+<tr>
+<td><code>tcgen05.cp</code> $\to$ Block-Scaled <code>tcgen05.mma</code>（Blackwell）</td>
+<td><code>S[...]+R[...]</code> 多播窗口、<code>scale_vec::{1X,2X,4X}</code> 字内排布与 <code>SFA_ID</code>/<code>SFB_ID</code> 合法值匹配</td>
+<td>缩放因子张冠李戴，量化数值整体漂移</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="深度推导与自测思考题">深度推导与自测思考题</h2>
+<details class="problem-details"><summary>自测题 1：Ampere <code>mma.sync.m16n8k16</code> 中 Lane 19 的完整片段坐标与 <code>ldmatrix.x4</code> 角色</summary><div class="details-body"><p><strong>题目</strong>：在行主序 A、列主序 B、输入 <code>fp16</code>、累加 <code>fp32</code> 的 <code>mma.sync.aligned.m16n8k16</code> 中，请计算 <strong>Lane 19</strong> 所持有的全部 A、B、C/D 矩阵坐标；并说明当使用 <code>ldmatrix.sync.aligned.m8n8.x4.shared.b16</code> 加载 A 矩阵时，Lane 19 负责提供哪个子矩阵哪一行的基地址？</p>
+<p><strong>解答</strong>：</p>
+<p><strong>步骤 1：拆分 Lane ID $l = 19$</strong></p>
+<p>\[
+g = 19 \mathbin{//} 4 = 4, \qquad t = 19 \bmod 4 = 3.
+\]</p>
+<p><strong>步骤 2：C/D 累加器坐标（4 个 <code>fp32</code> 寄存器）</strong></p>
+<ul>
+<li><code>(g, 2t) = (4, 6)</code>，<code>(g, 2t+1) = (4, 7)</code></li>
+<li><code>(g+8, 2t) = (12, 6)</code>，<code>(g+8, 2t+1) = (12, 7)</code></li>
+</ul>
+<p>验证 <code>8x8</code> 原子公式（前 8 行）：<code>(4, 6)</code> 对应 <code>(row=4, col_pair=3, elem=0)</code>，<code>lane_id = 4*4 + 3 = 19</code>，<code>slot = 0</code>，吻合。</p>
+<p><strong>步骤 3：A 片段坐标（4 个 32 位寄存器，共 8 个 <code>fp16</code>）</strong></p>
+<ul>
+<li><code>reg 0</code>：<code>(4, 6)</code> 与 <code>(4, 7)</code></li>
+<li><code>reg 1</code>：<code>(12, 6)</code> 与 <code>(12, 7)</code></li>
+<li><code>reg 2</code>：<code>(4, 14)</code> 与 <code>(4, 15)</code></li>
+<li><code>reg 3</code>：<code>(12, 14)</code> 与 <code>(12, 15)</code></li>
+</ul>
+<p><strong>步骤 4：B 片段坐标（2 个 32 位寄存器，共 4 个 <code>fp16</code>）</strong></p>
+<ul>
+<li><code>reg 0</code>：<code>(6, 4)</code> 与 <code>(7, 4)</code></li>
+<li><code>reg 1</code>：<code>(14, 4)</code> 与 <code>(15, 4)</code></li>
+</ul>
+<p><strong>步骤 5：<code>ldmatrix.x4</code> 地址提供者角色</strong></p>
+<p>因为 Lane <code>m*8 + r</code> 提供第 <code>m</code> 个 <code>8x8</code> 矩阵的第 <code>r</code> 行首地址，对 $l = 19$ 有：</p>
+<p>\[
+m = 19 \mathbin{//} 8 = 2, \qquad r = 19 \bmod 8 = 3.
+\]</p>
+<p>因此 Lane 19 负责提供<strong>第 2 个 <code>8x8</code> 子矩阵（从 0 计）的第 3 行</strong>的共享内存基地址——而这与它最终接收到的第 4 行和第 12 行数据完全不同，充分体现了 <code>ldmatrix</code> 中“提供地址”与“接收数据”的职责分离。</p>
+</div></details>
+<details class="problem-details"><summary>自测题 2：Hopper K-major 128B Swizzle 描述符的 <code>sdo</code> 计算与跨指令契约</summary><div class="details-body"><p><strong>题目</strong>：假设在 Hopper 上，TMA 以 <strong>K-major 128 字节 Swizzle</strong> 将一个 <code>fp16</code> 的 A 分块（形状 $M=64, K=64$，每行恰好 128 字节）写入共享内存，起始地址与 128B Swizzle 边界对齐。</p>
+<ol>
+<li>请计算 <code>wgmma.mma_async</code> 矩阵描述符中的 <code>ldo</code> 编码值、<code>sdo</code> 字节跨度及其 16 字节单位编码值，以及 <code>matrix base offset</code>。</li>
+<li>如果内核开发者不小心在 WGMMA 描述符中把 <code>swizzle mode</code> 写成了 <code>64B</code> 而 TMA 仍用 <code>128B</code>，运行时会发生什么？</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<p><strong>第 1 问：描述符字段计算</strong></p>
+<ul>
+<li><strong>每行字节数</strong>：$64 \times 2 = 128\text{ 字节}$，恰好等于单个 128B Swizzle 原子的宽度。</li>
+<li><strong><code>ldo</code> 编码</strong>：在带 Swizzle 的 K-major 模式下，沿 K 方向遵循固定原子布局，<code>ldo</code> 固定编码为 <strong><code>1</code></strong>。</li>
+<li><strong><code>sdo</code> 计算</strong>：沿 M 方向相邻两个 8 行数据组之间相隔 $8 \text{ 行} \times 128\text{ 字节/行} = 1024\text{ 字节}$。由于描述符偏移字段以 <strong>16 字节</strong>为单位编码，故 <code>sdo</code> 的寄存器编码值为：</li>
+</ul>
+<p>\[
+\text{sdo\_encoded} = \frac{1024}{16} = 64.
+\]</p>
+<ul>
+<li><strong><code>matrix base offset</code></strong>：因为矩阵起始地址已与 Swizzle 周期边界对齐，故为 <strong><code>0</code></strong>。</li>
+</ul>
+<p><strong>第 2 问：Swizzle 不匹配的后果</strong></p>
+<p>GPU 不会抛出非法访存异常（因为所有地址仍在合法 SMEM 范围内），但 WGMMA 硬件会按 64B 的 XOR 置换规则去反向解码由 TMA 按 128B XOR 写入的共享内存字节，导致读取出的矩阵元素发生严重错位，最终输出完全错误的矩阵乘结果。</p>
+</div></details>
+<details class="problem-details"><summary>自测题 3：Blackwell Block-Scaled MMA 的 TMEM 坐标、多播窗口与 <code>scale_vec</code> 校验</summary><div class="details-body"><p><strong>题目</strong>：在 Blackwell Block-Scaled MMA 中，<code>SFA(M=128, SFK=4)</code> 采用布局 <code>S[(4, 32, 4) : (4@TCol, 1@TLane, 1@TCol)] + R[4 : 32@TLane]</code> 并通过 <code>tcgen05.cp.32x128b.warpx4</code> 写入 TMEM。</p>
+<ol>
+<li>逻辑缩放因子 <code>SFA[m=75, sfk=2]</code> 被写入到哪一个 32 位硬件 <code>hardware_TCol</code>、字内第几个字节 <code>byte_in_word</code>，以及哪 4 条物理 <code>TLane</code> 上？</li>
+<li>若另一组内核使用 <code>scale_vec::2X</code> 模式，为什么 <code>SFA_ID</code> 只能取 <code>0</code> 或 <code>2</code> 而不能取 <code>1</code> 或 <code>3</code>？</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<p><strong>第 1 问：物理 TMEM 坐标推导</strong></p>
+<p>先拆解行号 $m = 75$：</p>
+<p>\[
+\text{Mgroup} = 75 \mathbin{//} 32 = 2, \qquad \text{lane} = 75 \bmod 32 = 11.
+\]</p>
+<p>8-bit 逻辑 TCol 位置为：</p>
+<p>\[
+\text{logical\_TCol} = 4 \cdot \text{Mgroup} + \text{sfk} = 4 \times 2 + 2 = 10.
+\]</p>
+<p>换算到 32 位硬件 TCol 单元及字内字节偏移：</p>
+<p>\[
+\text{hardware\_TCol} = 10 \mathbin{//} 4 = 2, \qquad \text{byte\_in\_word} = 10 \bmod 4 = 2.
+\]</p>
+<p>叠加 <code>R[4 : 32@TLane]</code> 的 4 窗口多播（$w \in \{0,1,2,3\}$），该缩放因子被同时写入到以下 4 条物理 TMEM Lane：</p>
+<p>\[
+\text{TLane} \in \{11,\ 43,\ 75,\ 107\}.
+\]</p>
+<p><strong>第 2 问：<code>scale_vec::2X</code> 的 <code>SFA_ID</code> 合法性</strong></p>
+<p>在 <code>scale_vec::2X</code> 模式下，每个 32 位 TMEM 字存放两份成对的 2 字节缩放向量 <code>[SF0, SF1, SF0, SF1]</code>：字节 <code>0–1</code> 组成低半字（第一份完整缩放对），字节 <code>2–3</code> 组成高半字（第二份完整缩放对）。因此只有偏移 <code>0</code> 和 <code>2</code> 对齐到半字边界，能分别选出完整的 <code>[SF0, SF1]</code> 对；偏移 <code>1</code> 或 <code>3</code> 会跨半字错位，不符合硬件选择规则。</p>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../data-layout/"><span class="pager-dir">← 上一章 (Ch 3)</span><span class="pager-title">数据布局与 Swizzling</span></a>
+        <a class="pager-card next" href="../tma/"><span class="pager-dir">下一章 (Ch 5) →</span><span class="pager-title">TMA 异步张量搬运</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#物理现实tensor-core-布局的三重硬约束">物理现实：Tensor Core 布局的“三重硬约束”</a></li><li class="toc-h2"><a href="#第一代范式ampere操作数与累加器全面驻留寄存器">第一代范式（Ampere）：操作数与累加器全面驻留寄存器</a></li><li class="toc-h3"><a href="#mmasyncalignedm16n8k16-坐标代数与位级推导">mma.sync.aligned.m16n8k16 坐标代数与位级推导</a></li><li class="toc-h3"><a href="#ldmatrix解耦地址提供与数据接收">ldmatrix：解耦“地址提供”与“数据接收”</a></li><li class="toc-h3"><a href="#共享内存-bank-冲突与-xor-swizzle-的数学必然性">共享内存 Bank 冲突与 XOR Swizzle 的数学必然性</a></li><li class="toc-h2"><a href="#第二代范式hopperwgmma-与共享内存描述符直读">第二代范式（Hopper）：WGMMA 与共享内存描述符直读</a></li><li class="toc-h3"><a href="#warpgroup-协同与-ss-rs-两种模式">Warpgroup 协同与 SS / RS 两种模式</a></li><li class="toc-h3"><a href="#64-bit-矩阵描述符matrix-descriptor深度解析">64-bit 矩阵描述符（Matrix Descriptor）深度解析</a></li><li class="toc-h3"><a href="#hopper-的遗留瓶颈累加器仍困于寄存器">Hopper 的遗留瓶颈：累加器仍困于寄存器</a></li><li class="toc-h2"><a href="#第三代范式blackwell累加器与缩放因子全面入驻-tmem">第三代范式（Blackwell）：累加器与缩放因子全面入驻 TMEM</a></li><li class="toc-h3"><a href="#tcgen05mma-与-tmem-异步数据通路">tcgen05.mma 与 TMEM 异步数据通路</a></li><li class="toc-h3"><a href="#块缩放-mmablock-scaled-mma与双通道数据流">块缩放 MMA（Block-Scaled MMA）与双通道数据流</a></li><li class="toc-h3"><a href="#完整推导tcgen05cp-如何把缩放因子写入-tmem">完整推导：tcgen05.cp 如何把缩放因子写入 TMEM</a></li><li class="toc-h3"><a href="#scalevec-字内复制与三层复用辨析">scale_vec 字内复制与三层复用辨析</a></li><li class="toc-h2"><a href="#三代架构数据布局全景演进对比">三代架构数据布局全景演进对比</a></li><li class="toc-h3"><a href="#核心数据通路与硬件特性演进表">核心数据通路与硬件特性演进表</a></li><li class="toc-h3"><a href="#逐线程寄存器片段的角色变迁">逐线程寄存器片段的角色变迁</a></li><li class="toc-h3"><a href="#核函数开发者的生产者-消费者布局契约检查清单">核函数开发者的“生产者-消费者布局契约”检查清单</a></li><li class="toc-h2"><a href="#深度推导与自测思考题">深度推导与自测思考题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

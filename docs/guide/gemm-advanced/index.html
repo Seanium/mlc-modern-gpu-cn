@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 14 章：GEMM 实战 III——持久调度、Warp 专业化与 2-CTA Cluster · 交互精学版 · Modern GPU Programming</title>
+  <meta name="description" content="Producer/Consumer/Epilogue 角色分工、寄存器动态重分配、CLC 与 2-CTA 协同" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../gemm-advanced/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link active" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 14 · 交互精学版</div>
+        <h1 class="chapter-title">第 14 章：GEMM 实战 III——持久调度、Warp 专业化与 2-CTA Cluster</h1>
+        <p class="chapter-subtitle">Producer/Consumer/Epilogue 角色分工、寄存器动态重分配、CLC 与 2-CTA 协同</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../../gemm-advanced/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在单 Warpgroup 的流水线 GEMM（第 6 步）中，虽然已经具备了 TMA 异步搬运、SMEM 环形双缓冲与持久化调度器，但加载、计算与写回的控制流仍被捆绑在同一个 Warpgroup 内部——硬件执行单元虽已解耦，软件发射流却仍存在控制流耦合。本精学指南系统拆解 Blackwell 架构上将 GEMM 推向 <strong>cuBLAS 同等性能（B200 上 $4096^3$ 达 0.094 ms，约 1462 TFLOPS）</strong> 的三大核心飞跃：<strong>Warp 专业化与动态寄存器重分配（第 7 步）</strong>、<strong>双 CTA 集群协同 UMMA 与多播数学（第 8 步）</strong>、<strong>多消费者 B 切片复用（第 9 步）</strong>，并深入延伸至 <strong>持久化调度与 Blackwell CLC 硬件动态工作窃取</strong>。</p>
+<div class="callout"><p><strong>全章优化演进全景（第 7 步 → 第 9 步）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>输出 Tile（Cluster 级）</th>
+<th>Warpgroup 配置</th>
+<th>协作范围</th>
+<th>每阶段片上搬运（Cluster）</th>
+<th>片上算术强度（FLOP/B）</th>
+<th>B200 耗时（$4096^3$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Step 7</strong></td>
+<td>$128 \times 128$</td>
+<td>2 WG（256 线程）</td>
+<td>1 CTA (<code>cta_group::1</code>)</td>
+<td>32 KB（1A + 1B）</td>
+<td>$64.0$</td>
+<td>0.230 ms</td>
+</tr>
+<tr>
+<td><strong>Step 8</strong></td>
+<td>$256 \times 256$</td>
+<td>2 WG × 2 CTA</td>
+<td>2 CTA (<code>cta_group::2</code>)</td>
+<td>64 KB（2A + 2B）</td>
+<td>$128.0$（<strong>2.0×</strong>）</td>
+<td>0.104 ms</td>
+</tr>
+<tr>
+<td><strong>Step 9</strong></td>
+<td>$512 \times 256$</td>
+<td>3 WG × 2 CTA</td>
+<td>2 CTA + 2 Consumer</td>
+<td>96 KB（4A + 2B）</td>
+<td>$170.7$（<strong>2.67×</strong>）</td>
+<td><strong>0.094 ms</strong>（追平 cuBLAS）</td>
+</tr>
+</tbody>
+</table></div>
+</div>
+<h2 id="1-持久化调度与-clc-动态-tile-调度">1. 持久化调度与 CLC 动态 Tile 调度</h2>
+<p>在深入 Warp 专业化之前，必须先厘清输出 Tile 如何在 SM 集群之间分配。从第 6 步延续到第 9 步的底层调度骨架是 <code>ClusterPersistentScheduler2D</code>，而在生产级 Blackwell Kernel 中，进一步引入了硬件级的 <strong>CLC（Cluster Launch Control）</strong> 动态调度机制。</p>
+<h3 id="11-静态持久化调度与波次量化消除">1.1 静态持久化调度与波次量化消除</h3>
+<p>传统非持久化 Kernel 为每个输出 Tile 启动一个 CTA（或 Cluster），当总 Tile 数 $N_{\text{tiles}}$ 不是物理 SM（或 Cluster）数 $N_{\text{clusters}}$ 的整数倍时，最后一波（Tail Wave）会出现严重负载不均，这种现象称为<strong>波次量化（Wave Quantization）</strong>。</p>
+<p>在 NVIDIA B200（$N_{\text{SM}} = 148$）上，第 7 步启动 <code>grid=[148]</code>（单 CTA 模式，$N_{\text{clusters}}=148$），第 8/9 步以 <code>cluster=(2, 1)</code> 启动 <code>grid=[148]</code>（共 $N_{\text{clusters}} = 148 / 2 = 74$ 个常驻集群）。每个常驻集群在内部执行循环：</p>
+<pre><code class="hljs language-python">tile_scheduler = ClusterPersistentScheduler2D(
+    <span class="hljs-string">&quot;ts&quot;</span>,
+    num_m_tiles=M // CLUSTER_M,
+    num_n_tiles=N // CLUSTER_N,
+    l2_group_size=<span class="hljs-number">8</span>,
+    num_clusters=SM_COUNT // CTA_GROUP,
+)
+tile_scheduler.init(bx // CTA_GROUP)
+<span class="hljs-keyword">while</span> tile_scheduler.valid():
+    <span class="hljs-comment"># ... 执行当前 Tile 的 TMA / MMA / Epilogue ...</span>
+    tile_scheduler.next_tile()
+</code></pre>
+<p>持久化调度带来三个直接的硬件收益：</p>
+<ol>
+<li><strong>消除 CTA 生命周期开销与流水线排空</strong>：SMEM 分配、TMEM 分配（<code>tcgen05.alloc</code>）与 mbarrier 初始化只需在 Kernel 入口执行一次；当上一个输出 Tile 仍在执行 Epilogue 写回时，TMA 生产者已经可以预取下一个输出 Tile 的 $k=0$ 切片，实现<strong>跨 Tile 流水线无缝重叠（Persistent Overlap）</strong>。</li>
+<li><strong>2D L2 Swizzle 局部性（<code>l2_group_size=8</code>）</strong>：若按行主序连续扫描 $N$ 维，一个长为 $N$ 的行条带加载完之前就会冲刷掉 L2 中的 $B$ 矩阵切片。<code>ClusterPersistentScheduler2D</code> 将输出网格按 <code>l2_group_size = 8</code> 划分为宽为 $8 \cdot \text{CLUSTER\_N}$ 的纵带（或高为 $8 \cdot \text{CLUSTER\_M}$ 的横带），令同时活跃的集群在正方形近似窗口内访问 $A$ 与 $B$：
+<ul>
+<li>设某时刻有 $G_m \times G_n$ 个 Cluster 活跃在 L2 窗口内，总计算输出面积为 $G_m G_n \cdot \text{CLUSTER\_M} \cdot \text{CLUSTER\_N}$，而共享的 $A$ 与 $B$ 在 L2 中的工作集仅为：
+\[\text{L2 Footprint} \propto G_m \cdot \text{CLUSTER\_M} \cdot K_{\text{win}} + G_n \cdot \text{CLUSTER\_N} \cdot K_{\text{win}}\]</li>
+<li>当 $G_m \approx G_n \approx 8$ 时，相同面积下周长（HBM 流量）最小化，L2 缓存命中率最大化。</li>
+</ul>
+</li>
+<li><strong>跨角色无锁步进</strong>：在 <code>hgemm_v7</code>–<code>v9</code> 中，TMA Producer、MMA Consumer 与 Writeback Warpgroup 各自持有独立的 <code>tile_scheduler</code> 寄存器副本，由于静态步进规则完全确定，三者无需任何额外同步即可精确遍历完全一致的 <code>(m_idx, n_idx)</code> 序列。</li>
+</ol>
+<h3 id="12-blackwell-clc-动态-tile-调度cluster-launch-control">1.2 Blackwell CLC 动态 Tile 调度（Cluster Launch Control）</h3>
+<p>静态持久化调度虽然消除了常规 CTA 启动开销，但在以下场景中仍存在<strong>长尾 SM 拖慢（Straggler Tail Latency）</strong>：</p>
+<ul>
+<li>不同 SM 之间存在微观时钟频率抖动（Thermal/Power Throttling）；</li>
+<li>HBM 通道或 L2 Slice 拥塞导致部分 Tile 的访存延迟显著高于均值；</li>
+<li>非均匀负载（如 Causal Attention、Grouped GEMM / MoE）中不同 Tile 的 $K$ 迭代次数不同。</li>
+</ul>
+<p>Blackwell 架构为此在硬件层面引入了 <strong>Cluster Launch Control（CLC）</strong> 机制，实现了<strong>零软件原子锁争用</strong>的硬件动态工作窃取：</p>
+<pre><code class="hljs language-text">  传统静态持久化 (ClusterPersistentScheduler2D)       Blackwell 硬件 CLC 动态调度
+  -----------------------------------------       -------------------------------------------
+  grid = [N_clusters] (仅启动常驻集群)             grid = [num_m_tiles * num_n_tiles * CTA_GROUP]
+  tile_id = cluster_id + step * N_clusters        硬件任务队列持有所有尚未启动的 Cluster
+  (固定轮询，慢 SM 会拖累整个尾波)                 空闲 Cluster 发射 try_cancel 原子窃取下一个未启动 Cluster
+                                                  被窃取的 Cluster 不再由硬件调度器启动
+</code></pre>
+<p>CLC 的硬件执行协议遵循严格的<strong>异步查询—屏障—广播</strong>流水线：</p>
+<ol>
+<li><strong>发射异步取消请求</strong>（仅由 CTA 0 的单个选定线程在 Scheduler Warp 发起）：<pre><code class="hljs language-text">clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.multicast::cluster::all.b128
+    [clc_response_smem], [clc_mbar];
+</code></pre>
+<ul>
+<li>硬件集群调度器原子地从待发射队列中取消一个尚未启动的 Cluster，并将 16 字节（<code>b128</code>）的不透明响应句柄写入 SMEM，同时通过 <code>.multicast::cluster::all</code> 将这 16 字节与字节完成计数多播到集群内<strong>所有 CTA</strong> 的 SMEM 与 mbarrier，保证 CTA 0 与 CTA 1 看到完全相同的下一个 Tile 坐标。</li>
+</ul>
+</li>
+<li><strong>等待并解码坐标</strong>（所有需要坐标的 Warp 在 <code>clc_mbar</code> 上等待完成后执行）：<pre><code class="hljs language-text">clusterlaunchcontrol.query_cancel.is_canceled.pred.b128      p_valid, clc_resp;
+clusterlaunchcontrol.query_cancel.get_first_ctaid.x.b32.b128 next_bx, clc_resp;
+</code></pre>
+<ul>
+<li>若 <code>p_valid == 1</code>，则将 <code>next_bx</code> 映射为 <code>(m_idx, n_idx)</code> 继续主循环；若 <code>p_valid == 0</code>，说明硬件队列已空，持久循环正常退出。</li>
+</ul>
+</li>
+<li><strong>隐藏查询延迟的 CLC 流水线</strong>：通过分配专职的 <strong>Scheduler Warp</strong> 提前 1 步（双缓冲 <code>clc_response[2]</code>）预发下一轮 <code>try_cancel</code>，可在当前 Tile 执行 K-loop 计算期间完全隐藏硬件队列握手延迟。</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>非持久化网格（Step 4）</th>
+<th>静态持久化（Step 6–9）</th>
+<th>Blackwell CLC 动态持久化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>启动 Grid 大小</td>
+<td>逻辑总 Tile 数</td>
+<td>物理常驻 Cluster 数（如 74）</td>
+<td>逻辑总 Tile 数（支持硬件抢占取消）</td>
+</tr>
+<tr>
+<td>负载分配方式</td>
+<td>硬件静态派发</td>
+<td>编译期固定步长轮询</td>
+<td>硬件级无锁原子工作窃取（<code>try_cancel</code>）</td>
+</tr>
+<tr>
+<td>抗 SM 频率抖动 / 变长 $K$</td>
+<td>中等（仍受限于末尾波次）</td>
+<td>较弱（慢 Cluster 形成木桶效应）</td>
+<td><strong>极强</strong>（快 Cluster 自动吸收剩余 Tile）</td>
+</tr>
+<tr>
+<td>跨 Tile 流水线重叠</td>
+<td>不可行（CTA 退出即释放 SMEM）</td>
+<td>支持</td>
+<td>支持（需配合 Scheduler Warp 预取句柄）</td>
+</tr>
+<tr>
+<td>抢占友好性（Preemption）</td>
+<td>高</td>
+<td>低（常驻阻塞）</td>
+<td><strong>高</strong>（硬件可随时停止派发新 cancel 句柄）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="2-第-7-步深度解析warp-专业化四道屏障与-setmaxnreg">2. 第 7 步深度解析：Warp 专业化、四道屏障与 <code>setmaxnreg</code></h2>
+<p>在单 Warpgroup 实现中，尽管 TMA、Tensor Core（UMMA）与 CUDA Core（Epilogue）是彼此独立的硬件管线，但由同一组线程串行控制指令发射，导致任意时刻的等待都会连带阻塞其余硬件单元。</p>
+<figure class="book-figure"><img src="../../assets/images/warp_specialization_timeline.png" alt="Warp 专业化流水线时间轴" loading="lazy" /><figcaption>Warp 专业化流水线时间轴</figcaption></figure>
+<h3 id="21-交互式探索blackwell-异步执行流水线">2.1 交互式探索：Blackwell 异步执行流水线</h3>
+<p>下方的交互式组件展示了 TMA Producer、UMMA Consumer 与 Epilogue Writeback 在多阶段 SMEM 环形缓冲与 TMEM 累加器上的协同推进过程。你可以观察满/空屏障如何在相邻阶段间传递所有权：</p>
+<div data-widget="blackwell-pipeline"></div>
+<h3 id="22-角色划分与四道屏障闭环">2.2 角色划分与四道屏障闭环</h3>
+<p>第 7 步将 2 个 Warpgroup（共 256 线程）精确划分为三个异步角色，并用四道屏障组成<strong>前向数据流（满屏障）+ 反向资源归还流（空屏障）</strong>的双闭环状态机：</p>
+<pre><code class="hljs language-text">            tma2mma (TMABar, bytes)                  mma2ld (TCGen05Bar)
+          ==========================&gt;              =======================&gt;
+ [TMA Prod]    (SMEM Ring: depth P)    [MMA Cons]      (TMEM: 128x128)     [Writeback WG0]
+  WG1 w3  &lt;==========================    WG1 w0   &lt;=======================   128 threads
+            mma2tma (TCGen05Bar)                     ld2mma (MBarrier, 128)
+</code></pre>
+<p>每道屏障背后的硬件完成语义严格匹配其生产者的执行引擎：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>屏障</th>
+<th>底层类型</th>
+<th>期望计数（Step 7）</th>
+<th>生产者通知方式</th>
+<th>消费者等待条件</th>
+<th>保护的硬件资源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tma2mma[s]</code></td>
+<td><code>TMABar</code></td>
+<td><code>1</code> + 字节数 $32\text{ KB}$</td>
+<td>CTA 内选定线程 <code>arrive_tx</code> + TMA 硬件扣减字节计数</td>
+<td>MMA Warp 0 等待 stage <code>s</code></td>
+<td><code>Asmem[s]</code>, <code>Bsmem[s]</code> 写后读</td>
+</tr>
+<tr>
+<td><code>mma2tma[s]</code></td>
+<td><code>TCGen05Bar</code></td>
+<td><code>1</code></td>
+<td><code>tcgen05.commit</code>（<code>cta_group=1, cta_mask=0</code>）</td>
+<td>TMA Warp 3 等待 stage <code>s</code></td>
+<td><code>Asmem[s]</code>, <code>Bsmem[s]</code> 读后写</td>
+</tr>
+<tr>
+<td><code>mma2ld[0]</code></td>
+<td><code>TCGen05Bar</code></td>
+<td><code>1</code></td>
+<td>K-loop 结束后发射 <code>tcgen05.commit</code></td>
+<td>Writeback WG 0 全员等待</td>
+<td>TMEM 累加器写后读</td>
+</tr>
+<tr>
+<td><code>ld2mma[0]</code></td>
+<td><code>MBarrier</code></td>
+<td><code>128</code></td>
+<td>Writeback WG 0 全部 128 线程执行 <code>arrive(0)</code></td>
+<td>MMA Warp 0 在下一 Tile 前等待</td>
+<td>TMEM 累加器读后写</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>三条极易混淆的异步内存序防线（Epilogue 核心细节）</strong></p>
+<p>在 Writeback 路径中，连续出现的三条同步指令各司其职，缺一不可：</p>
+<ol>
+<li><code>mma2ld.wait(stage, phase)</code>：确认异步队列中的 <code>tcgen05.mma</code> 已经将所有 $K$ 次乘加结果提交至 TMEM。</li>
+<li><code>T.ptx.tcgen05.fence__after_thread_sync()</code>：在<strong>跨线程同步点（mbarrier）与本线程的 <code>tcgen05.ld</code> 之间建立硬件可见性序</strong>，防止硬件重排让 <code>tcgen05.ld</code> 提前读到旧数据。</li>
+<li><code>T.ptx.tcgen05.wait__ld.sync.aligned()</code>：确认异步的 <code>tcgen05.ld</code> 已经把 128 个 FP32 元素真正写入目标寄存器，之后 <code>for cast_col</code> 才能安全读取寄存器，且 <code>ld2mma.arrive(0)</code> 才能安全释放 TMEM 给下一个输出 Tile！</li>
+</ol>
+<p>此外，TMA Store 并不使用 <code>mbarrier</code>，而是通过 <code>fence.proxy.async_.shared__cta()</code>（保证通用代理对 <code>Dsmem</code> 的写入对异步代理可见）+ <code>warpgroup_sync(10)</code>（即 <code>bar.sync 10, 128</code>，仅同步 WG 0 的 128 线程，避免与 WG 1 死锁）+ <code>cp.async.bulk.commit_group()</code> / <code>wait_group.read(0)</code>（确认源 <code>Dsmem</code> 已读出可复用）完成闭环。每个 CTA 共有 16 个命名屏障槽位（ID 0–15），第 7 步占用 ID 10，第 9 步两个写回 Warpgroup 分别使用 <code>wg_id + 10</code>（ID 10 与 ID 11）。</p>
+</div>
+<h3 id="23-寄存器重分配setmaxnreg与-epilogue-分块预算">2.3 寄存器重分配（<code>setmaxnreg</code>）与 Epilogue 分块预算</h3>
+<p>在 Warp 专业化架构下，不同 Warpgroup 对寄存器文件（Register File）的需求呈现出极度不对称的分化：</p>
+<ul>
+<li><strong>Producer / MMA Issue Warpgroup</strong>（第 7/8 步的 WG 1、第 9 步的 WG 2）：只有极少数 Warp 活跃（Warp 3 发 TMA 描述符，Warp 0/1 发 <code>tcgen05.mma</code>），每个线程仅维护循环变量、调度器坐标和 <code>PipelineState</code>，实际活跃寄存器通常低于 <strong>24–40 个/线程</strong>。</li>
+<li><strong>Writeback Warpgroup</strong>（WG 0 / WG 1）：需要通过 <code>tcgen05.ld</code> 批量将 TMEM 中的 FP32 累加器加载到寄存器，同时持有转换后的 FP16 数组与地址计算变量。在每个线程负责 <code>EPI_N</code> 列时，仅数据寄存器就需要：
+\[R_{\text{data}} = \underbrace{\text{EPI\_N}}_{\text{FP32 累加器}} + \underbrace{\frac{\text{EPI\_N}}{2}}_{\text{打包后的 FP16 寄存器}}\]
+<ul>
+<li>当 <code>EPI_N = 128</code>（Step 7 &amp; 8）：仅数据寄存器就占 $128 + 64 = 192$ 个 32-bit 寄存器，叠加地址、循环与临时变量极易逼近单线程硬件上限 <strong>255 个寄存器</strong>。</li>
+<li>当 <code>EPI_N = 64</code>（Step 9）：数据寄存器骤降至 $64 + 32 = 96$ 个，彻底消除寄存器溢出（Local Memory Spill）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>硬件约束与 <code>setmaxnreg</code> 动态重分配方程</strong>：
+Blackwell/Hopper 的每个 SM 拥有固定的 <strong>65,536 个 32-bit 寄存器（256 KB）</strong>。当单个 CTA 常驻 $W$ 个 Warpgroup（共 $128 W$ 线程）时：</p>
+<ul>
+<li><strong>静态均分模式</strong>：每个线程最大只能分到 $\lfloor 65536 / (128 W) \rfloor$ 并向下对齐到 8 的倍数：
+<ul>
+<li>$W = 2$（256 线程，Step 7/8）：静态均分上限为 <strong>256 寄存器/线程</strong>（受单线程 ISA 上限 255 约束，尚能容纳 <code>EPI_N=128</code>）。</li>
+<li>$W = 3$（384 线程，Step 9）：静态均分骤降至 $\lfloor 65536 / 384 \rfloor = 170 \to \mathbf{168}$ <strong>寄存器/线程</strong>！如果写回 WG 需要 200+ 寄存器，就会立刻触发昂贵的寄存器溢出到 Local Memory（经由 L1/L2/HBM）。</li>
+</ul>
+</li>
+</ul>
+<p>为此，PTX 提供了 Warpgroup 级动态寄存器重分配指令 <code>setmaxnreg</code>，允许 Producer Warpgroup 在进入主循环前主动退还多余寄存器，再由 Consumer/Writeback Warpgroup 申请扩充配额：</p>
+<pre><code class="hljs language-text">// Producer Warpgroup (e.g., WG 2 in 3-WG kernel): 释放寄存器至每线程 40 个
+setmaxnreg.dec.sync.aligned.u32 40;
+
+// Writeback Warpgroups (WG 0 &amp; WG 1): 增配寄存器至每线程 232 个
+setmaxnreg.inc.sync.aligned.u32 232;
+</code></pre>
+<p>其硬件寄存器池配额必须满足严格的守恒不等式与对齐约束：</p>
+<p>\[\sum_{g=0}^{W-1} 128 \cdot R_g \le 65536, \qquad R_g \in \{24, 32, 40, \dots, 256\}, \quad R_g \equiv 0 \pmod 8\]</p>
+<p>以 $W = 3$ 的典型生产级配额为例（<code>WG 2</code> 设为 40，<code>WG 0</code> 与 <code>WG 1</code> 各设为 232）：</p>
+<p>\[128 \times 40 + 128 \times 232 + 128 \times 232 = 5120 + 29696 + 29696 = 64512 \le 65536\]</p>
+<p>通过这一重分配，写回 Warpgroup 的每线程寄存器预算从静态均分的 168 暴涨至 <strong>232</strong>（提升 +38%），同时剩余 1024 个寄存器余量供硬件调度使用。</p>
+<div class="callout"><p><strong>工程注意事项：<code>setmaxnreg</code> 的死锁与收益权衡</strong></p>
+<ol>
+<li><strong>硬件阻塞语义</strong>：<code>setmaxnreg.inc</code> 在寄存器池空闲配额不足时会阻塞当前 Warpgroup，直到其他 Warpgroup 执行 <code>setmaxnreg.dec</code> 归还足够寄存器。因此，绝对不能在 <code>setmaxnreg.dec</code> 之前插入包含 <code>inc</code> Warpgroup 的 <code>cta_sync()</code>，否则必将死锁。</li>
+<li><strong>与本教程 <code>hgemm_v9</code> 的对比</strong>：教程中的 <code>hgemm_v9</code> 选择了将写回切块从 <code>128</code> 进一步缩小到 <code>EPI_N = 64</code>（分 4 次循环写回 256 列），使单线程活跃寄存器压低至 ~120 左右，即使在 3-WG 静态均分（168 寄存器/线程）下也不会发生溢出；而在需要更大 <code>EPI_N</code>、或 Epilogue 融合了复杂激活函数/量化缩放/残差加法的生产 Kernel 中，<code>setmaxnreg</code> 则是必不可少的核心手段。</li>
+</ol>
+</div>
+<h3 id="24-smem-流水线深度的容量账本">2.4 SMEM 流水线深度的容量账本</h3>
+<p>在 NVIDIA B200 上，每个 SM 的可配置共享内存上限为 <strong>228 KB</strong>。对比第 7、8、9 步在单 CTA 内的精确 SMEM 占用（fp16 为 2 字节，忽略 ~1 KB 的屏障与对齐填充）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>版本</th>
+<th><code>PIPE_DEPTH</code></th>
+<th>单阶段 <code>Asmem</code> + <code>Bsmem</code>（单 CTA）</th>
+<th>流水线总计</th>
+<th><code>Dsmem</code> 写回缓冲</th>
+<th>合计（约）</th>
+<th>占 B200 228 KB 比例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Step 7</strong></td>
+<td>2</td>
+<td>$(128\times 64 + 128\times 64)\times 2 = 32\text{ KB}$</td>
+<td>64 KB</td>
+<td>$128\times 128\times 2 = 32\text{ KB}$</td>
+<td>~97 KB</td>
+<td>42.5%</td>
+</tr>
+<tr>
+<td><strong>Step 7（深流水）</strong></td>
+<td>6</td>
+<td>32 KB</td>
+<td>192 KB</td>
+<td>32 KB</td>
+<td>~225 KB</td>
+<td><strong>98.7%（濒临上限）</strong></td>
+</tr>
+<tr>
+<td><strong>Step 8</strong></td>
+<td>4</td>
+<td>32 KB</td>
+<td>128 KB</td>
+<td>$128\times 128\times 2 = 32\text{ KB}$</td>
+<td>~161 KB</td>
+<td>70.6%</td>
+</tr>
+<tr>
+<td><strong>Step 9</strong></td>
+<td>4</td>
+<td>$(2\times 128\times 64 + 128\times 64)\times 2 = 48\text{ KB}$</td>
+<td>192 KB</td>
+<td>$2\times 128\times 64\times 2 = 32\text{ KB}$</td>
+<td><strong>~225 KB</strong></td>
+<td><strong>98.7%（严丝合缝）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>注意第 9 步的一个精妙设计：由于 <code>Asmem</code> 增加了 <code>NUM_CONSUMER=2</code> 维度，4 级流水线直接吃掉了 192 KB；为了不突破 228 KB 硬件天花板，<code>hgemm_v9</code> 将 <code>Dsmem</code> 的列宽从 128 缩减为 <code>EPI_N=64</code>（形状 <code>(2, 128, 64)</code>），刚好把双写回缓冲控制在 32 KB，使总 SMEM（~225 KB）精准贴合 B200 的 228 KB 物理上限！</p>
+<hr>
+<h2 id="3-第-8-步深度解析双-cta-集群多播与协同-umma-数学">3. 第 8 步深度解析：双 CTA 集群、多播与协同 UMMA 数学</h2>
+<p>第 7 步已经隐藏了大部分访存与写回延迟，但单个 $128\times 128$ 输出 Tile 的<strong>片上算术强度</strong>只有 64 FLOP/B。在 Blackwell 上，FP16 Tensor Core 算力与 HBM3e 带宽之比远高于 64 FLOP/B，因此第 7 步依然受限于片外/L2 供给带宽。第 8 步的核心突破在于利用 Blackwell 原生支持的双 CTA 集群协同指令 <code>tcgen05.mma.cta_group::2</code>。</p>
+<h3 id="31-协同-umma-的分块矩阵代数与算术强度推导">3.1 协同 UMMA 的分块矩阵代数与算术强度推导</h3>
+<p>设当前集群输出 Tile 的左上角坐标为 $(m_{\text{base}}, n_{\text{base}}) = (256 \cdot m_{\text{idx}}, 256 \cdot n_{\text{idx}})$。两个 CTA 按 <code>cbx</code> $\in \{0, 1\}$ 各自加载不重叠的一半 $A$ 与一半 $B$（注意 $B$ 按 $N \times K$ 行主序存储）：</p>
+<ul>
+<li><strong>CTA 0</strong>（<code>cbx=0</code>）：加载 $A^{(0)}_k = A[m_{\text{base}} : m_{\text{base}}+128,\, k : k+64]$ 与 $B^{(0)}_k = B[n_{\text{base}} : n_{\text{base}}+128,\, k : k+64]$；</li>
+<li><strong>CTA 1</strong>（<code>cbx=1</code>）：加载 $A^{(1)}_k = A[m_{\text{base}}+128 : m_{\text{base}}+256,\, k : k+64]$ 与 $B^{(1)}_k = B[n_{\text{base}}+128 : n_{\text{base}}+256,\, k : k+64]$。</li>
+</ul>
+<p>当 CTA 0 的单个选定线程发射一次 <code>tcgen05.mma.cta_group::2.kind::f16</code>（指令形状 <code>(256, 256, 16)</code>，在 <code>BLK_K=64</code> 内展开为 4 次 $k=16$ 微指令）时，硬件协同执行如下 $2\times 2$ 分块矩阵乘：</p>
+<p>\[\begin{bmatrix} D^{(0)} \\ D^{(1)} \end{bmatrix} = \begin{bmatrix} D^{(0,0)} & D^{(0,1)} \\ D^{(1,0)} & D^{(1,1)} \end{bmatrix} = \sum_{k=0}^{K/\text{BLK}_K - 1} \begin{bmatrix} A^{(0)}_k \\ A^{(1)}_k \end{bmatrix} \begin{bmatrix} (B^{(0)}_k)^\top & (B^{(1)}_k)^\top \end{bmatrix} = \sum_{k} \begin{bmatrix} A^{(0)}_k (B^{(0)}_k)^\top & A^{(0)}_k (B^{(1)}_k)^\top \\ A^{(1)}_k (B^{(0)}_k)^\top & A^{(1)}_k (B^{(1)}_k)^\top \end{bmatrix}\]</p>
+<p>观察右侧四个子块对应的物理数据路径：</p>
+<ul>
+<li>$D^{(0,0)} = A^{(0)}_k (B^{(0)}_k)^\top$ 与 $D^{(1,1)} = A^{(1)}_k (B^{(1)}_k)^\top$ 使用各自 CTA 的本地 SMEM；</li>
+<li>$D^{(0,1)} = A^{(0)}_k (B^{(1)}_k)^\top$ 与 $D^{(1,0)} = A^{(1)}_k (B^{(0)}_k)^\top$ 则由 Tensor Core 硬件通过集群内高速互联直接<strong>跨 CTA 读取对端 SMEM（Cross-CTA SMEM Read）</strong>完成，软件无需显式发起任何 DSMEM 拷贝指令！</li>
+<li>最终，CTA 0 的本地 TMEM 持有全部 256 列的 $D^{(0)} \in \mathbb{R}^{128\times 256}$，CTA 1 的本地 TMEM 持有全部 256 列的 $D^{(1)} \in \mathbb{R}^{128\times 256}$。</li>
+</ul>
+<pre><code class="hljs language-text">          SM 0 (CTA 0, cbx=0)                           SM 1 (CTA 1, cbx=1)
+  +---------------------------------+           +---------------------------------+
+  | Asmem_0: A[m0 : m0+128, k:k+64] |           | Asmem_1: A[m0+128:m0+256,k:k+64]|
+  +----------------+----------------+           +----------------+----------------+
+                   |                                             |
+  +----------------+----------------+           +----------------+----------------+
+  | Bsmem_0: B[n0 : n0+128, k:k+64] |&lt;==DSMEM==&gt;| Bsmem_1: B[n0+128:n0+256,k:k+64]|
+  +--------+-------+----------------+ 跨CTA直读 +----------------+-------+--------+
+           |        \                                           /        |
+           |         \_______  tcgen05.mma.cta_group::2 _______/         |
+           |                   (仅 CTA 0 warp 0 发射)                    |
+           v                    v                   v                    v
+  +---------------------------------+           +---------------------------------+
+  | CTA 0 TMEM [0:128, 0:256]       |           | CTA 1 TMEM [0:128, 0:256]       |
+  | [ D^(0,0) (128x128) | D^(0,1) ] |           | [ D^(1,0) (128x128) | D^(1,1) ] |
+  +---------------------------------+           +---------------------------------+
+</code></pre>
+<p><strong>片上算术强度（Arithmetic Intensity, AI）的严格对比</strong>：</p>
+<p>对于单个 K-tile（$\text{BLK}_K = 64$，FP16 占 2 字节）：</p>
+<p>\[\text{AI}_7 = \frac{2 \cdot 128 \cdot 128 \cdot 64}{(128 \cdot 64 + 128 \cdot 64)\cdot 2} = \frac{2{,}097{,}152\text{ FLOPs}}{32{,}768\text{ B}} = 64\text{ FLOP/B}\]</p>
+<p>\[\text{AI}_8 = \frac{2 \cdot 256 \cdot 256 \cdot 64}{2 \cdot (128 \cdot 64 + 128 \cdot 64)\cdot 2} = \frac{8{,}388{,}608\text{ FLOPs}}{65{,}536\text{ B}} = 128\text{ FLOP/B}\]</p>
+<p>从硬件本质看：<strong>每个 CTA 消耗的 SMEM 容量（单阶段 32 KB）和发起的 TMA 搬运量完全没变，但通过跨 CTA 共享操作数，集群级算术强度精确翻倍（$2\times$）！</strong> 这正是 Step 7（0.23 ms）→ Step 8（0.104 ms）获得 <strong>2.2× 实测加速</strong>的根本物理原因。</p>
+<h3 id="32-跨-cta-分片加载-vs-tma-cluster-multicastmulticastcluster">3.2 跨 CTA 分片加载 vs TMA Cluster Multicast（<code>multicast::cluster</code>）</h3>
+<p>工程实践中常容易混淆两种集群级带宽节省技术，必须明确区分它们的适用几何与硬件语义：</p>
+<ol>
+<li><strong>2-CTA 协同分片（<code>cta_group::2</code>，本教程第 8/9 步采用）</strong>：
+<ul>
+<li><strong>前提</strong>：CTA 0 与 CTA 1 加载的是<strong>互不相同的切片</strong>（$A^{(0)} \ne A^{(1)}$，$B^{(0)} \ne B^{(1)}$）。</li>
+<li><strong>机制</strong>：各自调用 <code>cp.async.bulk.tensor...shared::cluster.global...cta_group::2</code> 将不同切片拉入本地 SMEM，随后由 <code>tcgen05.mma.cta_group::2</code> 在计算时跨 SMEM 互相读取。因为两个 CTA 不需要同一份数据副本，所以不需要多播拷贝到双份 SMEM，反而把有效 SMEM 容量翻了一倍！</li>
+</ul>
+</li>
+<li><strong>TMA 集群多播（<code>cp.async.bulk.tensor...multicast::cluster</code>）</strong>：
+<ul>
+<li><strong>前提</strong>：当集群尺寸扩展到 2D 拓扑（如 <code>cluster=(4, 2)</code> 或 <code>(2, 2)</code>，共 4–8 个 CTA）时，处于同一集群行（相同 <code>m_idx</code>）的多个 CTA 需要<strong>完全相同的 $A$ 切片</strong>，处于同一集群列（相同 <code>n_idx</code>）的多个 CTA 需要<strong>完全相同的 $B$ 切片</strong>。</li>
+<li><strong>机制</strong>：由其中 1 个 CTA 发起一次带 <code>cta_mask</code> 位掩码的 TMA Multicast 请求，L2 缓存只需读取一次该 Tile，TMA 硬件即通过片上 NoC 广播写入掩码中所有目标 CTA 的 SMEM，同时更新它们的 mbarrier。</li>
+<li><strong>带宽压缩率</strong>：在 $(C_m, C_n)$ 的 2D Cluster 中，$A$ 的 L2 读取量压缩为 $1/C_n$，$B$ 的 L2 读取量压缩为 $1/C_m$。当与 <code>cta_group::2</code> 联合使用时（例如将 <code>cluster=(4, 2)</code> 视为 4 个 2-CTA UMMA 协作对），两种机制可叠加产生乘数级 L2 带宽节省！</li>
+</ul>
+</li>
+</ol>
+<h3 id="33-双-cta-跨节点屏障交接与-ctamask-位语义">3.3 双 CTA 跨节点屏障交接与 <code>cta_mask</code> 位语义</h3>
+<p>在双 CTA 模式下，所有异步事件必须在 CTA 0 汇聚决策、再向双 CTA 广播释放：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>交接方向</th>
+<th>屏障驻留位置</th>
+<th>访问方式</th>
+<th>期望计数 / 字节数</th>
+<th>触发与掩码机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>TMA → MMA</strong></td>
+<td>CTA 0 的 <code>tma2mma[s]</code></td>
+<td>双方均通过 <code>tma2mma.remote_view(0)</code> 传入 TMA 指令</td>
+<td>字节数 = <code>2 * 32 KB = 64 KB</code>（仅 <code>cbx==0</code> 登记一次 <code>arrive</code>）</td>
+<td>两个 CTA 的 4 次 TMA 传输共同扣减 CTA 0 的同一字节计数器；清零后唤醒 CTA 0 的 MMA Warp</td>
+</tr>
+<tr>
+<td><strong>MMA → TMA</strong></td>
+<td>CTA 0 与 CTA 1 各自的 <code>mma2tma[s]</code></td>
+<td>各 CTA 本地等待</td>
+<td><code>1</code>（Step 8）/ <code>2</code>（Step 9）</td>
+<td>CTA 0 发射 <code>tcgen05.commit</code> 时带 <code>cta_group=2, cta_mask=3</code>（二进制 <code>0b11</code>），硬件同时通知 CTA 0（bit 0）与 CTA 1（bit 1）</td>
+</tr>
+<tr>
+<td><strong>MMA → Writeback</strong></td>
+<td>CTA 0 与 CTA 1 各自的 <code>mma2ld</code></td>
+<td>各 CTA 本地等待</td>
+<td><code>1</code></td>
+<td>同上，K-loop 结束后 <code>cta_mask=3</code> 同时唤醒两个 CTA 的写回 Warpgroup</td>
+</tr>
+<tr>
+<td><strong>Writeback → MMA</strong></td>
+<td>CTA 0 的 <code>ld2mma</code></td>
+<td>双方均通过 <code>ld2mma.remote_view(0)</code> 上报</td>
+<td><code>128 * 2 = 256</code> 线程</td>
+<td>CTA 0 与 CTA 1 的各 128 个写回线程全部到达后，才允许 CTA 0 发射下一 Tile 的 MMA</td>
+</tr>
+</tbody>
+</table></div>
+<p>同时，<strong>地址计算中的 <code>cbx</code> 陷阱</strong>值得特别强调：</p>
+<ul>
+<li><strong>加载地址</strong>：<code>m_st = (m_idx * 2 + cbx) * 128</code>，<code>n_st = (n_idx * 2 + cbx) * 128</code>（两个维度都依赖 <code>cbx</code>，因为双方各自加载不同一半的 A 和 B）。</li>
+<li><strong>写回列地址</strong>：<code>n_st_epi = n_idx * 256 + no * 128</code>（<strong>严禁包含 <code>cbx</code></strong>！因为每个 CTA 都拥有自己 128 行上的完整 256 列输出，必须通过 <code>no = 0, 1</code> 完整写出全部两半）。</li>
+</ul>
+<hr>
+<h2 id="4-第-9-步深度解析多消费者-b-切片复用与-tmem-满载">4. 第 9 步深度解析：多消费者 B 切片复用与 TMEM 满载</h2>
+<p>观察第 8 步的 TMEM 利用率：每个 CTA 分配了完整的 512 列 TMEM（<code>128 × 512</code> 个 FP32 累加器，256 KB），但 $256\times 256$ 输出 Tile 在每个 CTA 内只占用了前 256 列（<code>[0:256]</code>），后 256 列（<code>[256:512]</code>）完全闲置！</p>
+<p>第 9 步精准利用了这空置的一半 TMEM，在同一个双 CTA 集群内引入第二个 MMA 消费者，将输出 Tile 沿 M 维度扩展至 <strong>$512 \times 256$</strong>，使 B 切片的片上复用率再翻一倍：</p>
+<pre><code class="hljs language-text">  Warpgroup 2 (Producer + 2 MMA Issue Warps)        TMEM (128 x 512, 100% 满载)       Writeback WGs
+  +-----------------------------------------+       +-------------------------+      +-------------+
+  | warp 3: TMA 加载 Asmem[s,0], Asmem[s,1] |       | Cols [0:256]            |      | WG 0        |
+  |         与共享的 Bsmem[s] (每阶段 48 KB)|       | Consumer 0 累加器        |-----&gt;| 4x EPI_N=64 |
+  +-----------------------------------------+       | (D[0:256, 0:256])       |      | bar.sync 10 |
+  | warp 0 (CTA0): 发射 UMMA 0 (A0 x B)     |------&gt;+-------------------------+      +-------------+
+  | warp 1 (CTA0): 发射 UMMA 1 (A1 x B)     |------&gt;| Cols [256:512]          |      +-------------+
+  +-----------------------------------------+       | Consumer 1 累加器        |-----&gt;| WG 1        |
+                                                    | (D[256:512, 0:256])     |      | 4x EPI_N=64 |
+                                                    +-------------------------+      | bar.sync 11 |
+                                                                                     +-------------+
+</code></pre>
+<h3 id="41-算术强度与-b-操作数带宽减半推导">4.1 算术强度与 B 操作数带宽减半推导</h3>
+<p>在第 9 步中，整个双 CTA 集群在单个 K-tile（<code>BLK_K=64</code>）内加载 4 块 A（每 CTA 2 块）与 2 块 B（每 CTA 1 块）：</p>
+<ul>
+<li><strong>集群总搬运字节数</strong>：
+\[\text{Bytes}_9 = 2 \times (2 \cdot 128 \cdot 64 + 128 \cdot 64) \times 2 = 98{,}304\text{ B} = 96\text{ KB}\]</li>
+<li><strong>集群总计算量</strong>：
+\[\text{FLOPs}_9 = 2 \cdot 512 \cdot 256 \cdot 64 = 16{,}777{,}216\text{ FLOPs}\]</li>
+<li><strong>片上算术强度</strong>：
+\[\text{AI}_9 = \frac{16{,}777{,}216}{98{,}304} = \frac{512}{3} \approx \mathbf{170.67\text{ FLOP/B}}\]</li>
+</ul>
+<p>相较于第 8 步（128 FLOP/B），算术强度再提升 $4/3 \approx 1.33\times$；其中 $B$ 的加载字节数相对总 FLOPs 的占比严格减半（从 $1/256$ B/FLOP 降至 $1/512$ B/FLOP）。</p>
+<h3 id="42-第-8-步-第-9-步的五大关键代码变更对照">4.2 第 8 步 → 第 9 步的五大关键代码变更对照</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>第 8 步（单消费者）</th>
+<th>第 9 步（双消费者）</th>
+<th>背后硬件/同步动因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Asmem</code> 形状</td>
+<td><code>(4, 128, 64)</code></td>
+<td><code>(4, 2, 128, 64)</code></td>
+<td>同一 stage 内同时暂存 Consumer 0 与 Consumer 1 的 A 切片</td>
+</tr>
+<tr>
+<td><code>tma2mma</code> 字节数</td>
+<td><code>2 * (128*64 + 128*64) * 2</code> (64 KB)</td>
+<td><code>2 * (2*128*64 + 128*64) * 2</code> (96 KB)</td>
+<td>双 CTA 合计加载 4 块 A + 2 块 B</td>
+</tr>
+<tr>
+<td><code>mma2tma.init</code></td>
+<td><code>1</code></td>
+<td><code>NUM_CONSUMER</code> (<code>2</code>)</td>
+<td>必须等 Consumer 0 与 Consumer 1 <strong>都</strong>读完共享的 <code>Bsmem[stage]</code> 后，TMA 才能覆写该 stage</td>
+</tr>
+<tr>
+<td><code>mma2ld</code> / <code>ld2mma</code> 深度</td>
+<td><code>1</code>（全局单槽位）</td>
+<td><code>NUM_CONSUMER</code> (<code>2</code>，按消费者索引)</td>
+<td>槽位 0 保护 TMEM <code>[0:256]</code>（<code>warp_id=0</code> ↔ <code>wg_id=0</code>），槽位 1 保护 <code>[256:512]</code>（<code>warp_id=1</code> ↔ <code>wg_id=1</code>），允许两个消费者独立交错写回</td>
+</tr>
+<tr>
+<td><code>Dsmem</code> 与写回切块</td>
+<td><code>(128, 128)</code>，2 次×128 列，<code>bar.sync 10</code></td>
+<td><code>(2, 128, 64)</code>，4 次×64 列，<code>bar.sync (wg_id+10)</code></td>
+<td>同时将 SMEM 压在 228 KB 以内、降低 3-WG 寄存器压力，并隔离两个 Writeback WG 的命名屏障</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="5-端到端性能剖析与-roofline-视角">5. 端到端性能剖析与 Roofline 视角</h2>
+<p>在 NVIDIA B200 上对 $M=N=K=4096$（FP16 输入、FP32 累加）进行锁定频率 1,000 次迭代计时，总浮点计算量为：</p>
+<p>\[\text{FLOPs}_{\text{total}} = 2 \times 4096^3 = 137{,}438{,}953{,}472\text{ FLOPs} \approx 137.44\text{ GFLOPs}\]</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>核心技术</th>
+<th>实测耗时</th>
+<th>累计加速比</th>
+<th>等效算力（TFLOPS）</th>
+<th>主要性能瓶颈消除点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>同步加载 + MMA（全矩阵基线）</td>
+<td>70.0 ms</td>
+<td>1×</td>
+<td>1.96</td>
+<td>串行访存与单路径控制</td>
+</tr>
+<tr>
+<td>3</td>
+<td>空间分块</td>
+<td>53.6 ms</td>
+<td>~1.3×</td>
+<td>2.56</td>
+<td>初步空间局部性</td>
+</tr>
+<tr>
+<td>4</td>
+<td>TMA 异步加载</td>
+<td>0.490 ms</td>
+<td>~142×</td>
+<td>280.5</td>
+<td>硬件多维张量引擎 + 多 CTA 并行</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Warp 专业化（含流水线+持久化）</td>
+<td>0.230 ms</td>
+<td>~309×</td>
+<td>597.6</td>
+<td>消除 load/MMA/writeback 控制流串行停顿（<strong>2.13×</strong>）</td>
+</tr>
+<tr>
+<td>8</td>
+<td>双 CTA 集群协同 UMMA</td>
+<td>0.104 ms</td>
+<td>~676×</td>
+<td>1321.5</td>
+<td>算术强度 64 → 128 FLOP/B，消除带宽瓶颈（<strong>2.21×</strong>）</td>
+</tr>
+<tr>
+<td>9</td>
+<td>多消费者 B 切片复用</td>
+<td><strong>0.094 ms</strong></td>
+<td><strong>~744×</strong></td>
+<td><strong>1462.1</strong></td>
+<td>算术强度 128 → 170.7 FLOP/B，TMEM 512 列 100% 满载（<strong>+10.6%</strong>）</td>
+</tr>
+<tr>
+<td>—</td>
+<td>cuBLAS（参考）</td>
+<td><strong>0.094 ms</strong></td>
+<td><strong>~744×</strong></td>
+<td><strong>1462.1</strong></td>
+<td>生产级参考基准</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/images/gemm_perf.png" alt="GEMM 优化演进与性能对比" loading="lazy" /><figcaption>GEMM 优化演进与性能对比</figcaption></figure>
+<p>从 Roofline 视角总结九步演进的本质规律：</p>
+<ul>
+<li><strong>第 1 → 第 7 步解决“延迟隐藏与发射饱和”</strong>：让 Tensor Core 的指令发射队列不再因为等待 TMA 或写回而被迫排空；</li>
+<li><strong>第 8 → 第 9 步解决“算术强度跨越 Roofline 拐点”</strong>：通过集群协同（<code>cta_group::2</code>）与多消费者复用，将片上算术强度从 64 拉升至 170.7 FLOP/B，把瓶颈彻底从内存带宽域推入 Tensor Core 计算屋顶。</li>
+</ul>
+<hr>
+<h2 id="6-深度推导与自测思考题含原书习题精解">6. 深度推导与自测思考题（含原书习题精解）</h2>
+<details class="problem-details"><summary>深度推导 1：PipelineState 奇偶相位机与习题 1 死锁证明</summary><div class="details-body"><p><strong>问题（原书习题 1）</strong>：在第 7 步中，如果将 TMA 和 MMA 的 <code>PipelineState</code> 初始 <code>phase</code> 同时设为 <code>0</code>，会发生什么？请画出对应的死锁场景。</p>
+<p><strong>硬件相位机原理</strong>：
+每个 <code>mbarrier</code> 对象在 <code>init()</code> 后，其内部硬件相位位（current phase）初始化为 <strong><code>0</code></strong>。<code>mbarrier.try_wait.parity(bar, expect_phase)</code> 的硬件语义是：</p>
+<ul>
+<li>若 <code>bar.current_phase == expect_phase</code>，则<strong>阻塞</strong>（等待当前轮次完成并翻转相位）；</li>
+<li>若 <code>bar.current_phase != expect_phase</code>，则<strong>立即通过</strong>（说明该轮次已完成并翻转）。
+每当屏障收集齐期望的线程到达数与字节数，硬件原子地将 <code>bar.current_phase ^= 1</code>（$0 \to 1 \to 0 \dots$）。</li>
+</ul>
+<p><strong>正确配置（TMA <code>phase=1</code>，MMA <code>phase=0</code>）</strong>：</p>
+<ul>
+<li><code>k=0</code> 时，TMA 执行 <code>mma2tma.wait(stage=0, phase=1)</code>：由于 <code>mma2tma[0]</code> 初始硬件相位为 <code>0 != 1</code>，<strong>立即通过</strong>！TMA 立即发起 <code>k=0</code> 加载，完成后翻转 <code>tma2mma[0]</code> 相位为 <code>1</code>。</li>
+<li>此时 MMA 在 <code>tma2mma.wait(stage=0, phase=0)</code> 上检测到 <code>1 != 0</code>，<strong>解除阻塞</strong>并执行 MMA，完成后翻转 <code>mma2tma[0]</code> 相位为 <code>1</code>。</li>
+<li>当环形缓冲区绕回 <code>stage=0</code>（即 <code>k = PIPE_DEPTH = 2</code>）时，<code>tma_ps.advance()</code> 已将其 <code>phase</code> 翻转为 <code>0</code>，此时 <code>mma2tma.wait(0, phase=0)</code> 就会真正等待上一轮 MMA 释放该槽位。</li>
+</ul>
+<p><strong>错误配置（TMA 与 MMA 同设为 <code>phase=0</code>）导致的死锁图</strong>：</p>
+<pre><code class="hljs language-text">  t=0 初始化完成：
+    tma2mma[0].hw_phase = 0
+    mma2tma[0].hw_phase = 0
+
+  TMA Producer (warp 3, phase=0)                MMA Consumer (warp 0, phase=0)
+  ------------------------------                ------------------------------
+  执行 mma2tma.wait(stage=0, phase=0)           执行 tma2mma.wait(stage=0, phase=0)
+       |                                             |
+       v                                             v
+  检查 mma2tma[0].hw_phase == 0 (匹配!)          检查 tma2mma[0].hw_phase == 0 (匹配!)
+  ==&gt; 阻塞！等待 MMA 发射 mma2tma.arrive(0)      ==&gt; 阻塞！等待 TMA 发起 tma_load(0)
+       |                                             |
+       +============== 互等死锁 (Deadlock) ===========+
+</code></pre>
+<p><strong>补充推论</strong>：如果反过来将两端都初始化为 <code>phase=1</code>，则不会死锁，而是发生更隐蔽的<strong>数据竞争（Data Race）</strong>——MMA 首次调用 <code>tma2mma.wait(0, phase=1)</code> 会看到硬件初始相位 <code>0 != 1</code> 而直接穿过，读到尚未由 TMA 写入的垃圾 SMEM 数据！</p>
+</div></details>
+<details class="problem-details"><summary>深度推导 2：双 CTA 字节计数汇聚与 cta_mask 位掩码（习题 2 精解）</summary><div class="details-body"><p><strong>问题（原书习题 2）</strong>：在第 8 步的 <code>cta_group=2</code> 模式下，TMA 的到达字节数设为 <code>CTA_GROUP * (BLK_M*BLK_K + BLK_N*BLK_K) * F16_SIZE</code>。既然每个 CTA 各自加载自己的数据，为什么还需要乘以 <code>CTA_GROUP</code>？</p>
+<p><strong>逐步推导</strong>：</p>
+<ol>
+<li><strong>单点汇聚架构</strong>：在第 8 步中，协同 MMA（<code>tcgen05.mma.cta_group::2</code>）<strong>仅由 CTA 0 的 Warp 0 发射一次</strong>，但它会同时消费 CTA 0 与 CTA 1 两边的 SMEM 数据（<code>Asmem_0</code>、<code>Bsmem_0</code>、<code>Asmem_1</code>、<code>Bsmem_1</code>）。因此，CTA 0 在发射 MMA 前必须确保<strong>两个 CTA 的全部 4 次 TMA 传输</strong>都已落盘。</li>
+<li><strong>远端屏障指针统一</strong>：注意 <code>tma_load</code> 中两个 CTA 传给 TMA 指令的屏障地址均为：<pre><code class="hljs language-python">mbar = tma2mma_cta0.ptr_to([tma_ps.stage % PIPE_DEPTH])
+</code></pre>
+其中 <code>tma2mma_cta0 = tma2mma.remote_view(0)</code> 指向 <strong>CTA 0 的 SMEM 中的同一个 mbarrier 对象</strong>。</li>
+<li><strong>字节计数扣减总账</strong>：
+<ul>
+<li>CTA 0 发起 <code>Asmem_0</code>（16 KB）与 <code>Bsmem_0</code>（16 KB）两次 TMA，完成后硬件从 <code>tma2mma_cta0</code> 扣减 $32\text{ KB}$；</li>
+<li>CTA 1 发起 <code>Asmem_1</code>（16 KB）与 <code>Bsmem_1</code>（16 KB）两次 TMA，完成后硬件通过集群互联远程从同一个 <code>tma2mma_cta0</code> 再扣减 $32\text{ KB}$；</li>
+<li>同时，代码中通过 <code>if cbx == 0:</code> 守卫，<strong>仅由 CTA 0 执行一次</strong> <code>tma2mma_cta0.arrive(stage, expected_bytes)</code>，向该屏障注入期望字节总数：
+\[\text{expected\_bytes} = 2 \times (128\cdot 64 + 128\cdot 64) \times 2 = 65{,}536\text{ B} = 64\text{ KB}\]</li>
+</ul>
+</li>
+<li><strong>若漏乘 <code>CTA_GROUP</code> 的后果</strong>：若只设置 32 KB，当 CTA 0 自身的两块数据刚到（而 CTA 1 的数据仍在途）时，计数器就会提前归零并翻转相位，导致 <code>tcgen05.mma.cta_group::2</code> 读取到 CTA 1 尚未写入完成的脏 SMEM 数据，甚至因后续到达的 CTA 1 字节冲毁下一轮相位而引发永久挂起！</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>深度推导 3：M 扩展 vs N 扩展的数据复用对称性与 TMEM 布局分析（习题 3 精解）</summary><div class="details-body"><p><strong>问题（原书习题 3）</strong>：在第 9 步中，两个消费者沿 M 维度扩展输出 Tile：它们处理不同的 M 行，但覆盖相同的 N 列。为什么这种映射能够复用 B？如果改为沿 N 维度扩展，又将复用哪一个操作数？</p>
+<p><strong>矩阵代数与硬件约束分析</strong>：</p>
+<ol>
+<li><strong>沿 M 扩展（$512 \times 256$，第 9 步方案）</strong>：
+输出矩阵按行拆分为上下两块：
+\[\begin{bmatrix} D_0 \\ D_1 \end{bmatrix} = \begin{bmatrix} A_0 \\ A_1 \end{bmatrix} B^\top = \begin{bmatrix} A_0 B^\top \\ A_1 B^\top \end{bmatrix}\]
+<ul>
+<li>Consumer 0 计算 $D_0 = A_0 B^\top$，Consumer 1 计算 $D_1 = A_1 B^\top$；</li>
+<li>两者列范围完全重合（均为 $n_{\text{base}} : n_{\text{base}}+256$），因此所需的右操作数完全相同，<strong>复用操作数 $B$</strong>，只需额外加载 $A_1$。</li>
+</ul>
+</li>
+<li><strong>若改为沿 N 扩展（$256 \times 512$ 方案）</strong>：
+输出矩阵按列拆分为左右两块：
+\[\begin{bmatrix} D_0 & D_1 \end{bmatrix} = A \begin{bmatrix} B_0^\top & B_1^\top \end{bmatrix} = \begin{bmatrix} A B_0^\top & A B_1^\top \end{bmatrix}\]
+<ul>
+<li>Consumer 0 计算 $D_0 = A B_0^\top$，Consumer 1 计算 $D_1 = A B_1^\top$；</li>
+<li>两者行范围完全重合（均为 $m_{\text{base}} : m_{\text{base}}+256$），因此所需的左操作数完全相同，<strong>将复用操作数 $A$</strong>，而需要为两个消费者各自加载不同的 $B_0$ 与 $B_1$（<code>Bsmem</code> 增加 <code>NUM_CONSUMER</code> 维度，算术强度同样为 $\frac{2\cdot 256\cdot 512\cdot 64}{2\cdot(128\cdot 64 + 2\cdot 128\cdot 64)\cdot 2} = 170.67\text{ FLOP/B}$）。</li>
+</ul>
+</li>
+<li><strong>架构选型考量</strong>：两种扩展在 TMEM 中同样占据每个 CTA 的 512 列（Consumer 0 占 <code>[0:256]</code>，Consumer 1 占 <code>[256:512]</code>），在对称方阵（$M=N$）上算术强度等价；但在非方阵（如 $M \gg N$ 的高瘦矩阵或 $N \gg M$ 的矮胖矩阵）上，选择沿较长维度扩展（如 $N \gg M$ 时沿 N 扩展复用 $A$）能产出更多独立的 Cluster Tile 以充分填满 B200 的 74 个双 CTA 集群，避免波次量化损失！</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../gemm-async/"><span class="pager-dir">← 上一章 (Ch 13)</span><span class="pager-title">GEMM II：TMA 多级异步流水</span></a>
+        <a class="pager-card next" href="../flash-attention/"><span class="pager-dir">下一章 (Ch 15) →</span><span class="pager-title">FlashAttention-4 完整实现</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-持久化调度与-clc-动态-tile-调度">1. 持久化调度与 CLC 动态 Tile 调度</a></li><li class="toc-h3"><a href="#11-静态持久化调度与波次量化消除">1.1 静态持久化调度与波次量化消除</a></li><li class="toc-h3"><a href="#12-blackwell-clc-动态-tile-调度cluster-launch-control">1.2 Blackwell CLC 动态 Tile 调度（Cluster Launch Control）</a></li><li class="toc-h2"><a href="#2-第-7-步深度解析warp-专业化四道屏障与-setmaxnreg">2. 第 7 步深度解析：Warp 专业化、四道屏障与 setmaxnreg</a></li><li class="toc-h3"><a href="#21-交互式探索blackwell-异步执行流水线">2.1 交互式探索：Blackwell 异步执行流水线</a></li><li class="toc-h3"><a href="#22-角色划分与四道屏障闭环">2.2 角色划分与四道屏障闭环</a></li><li class="toc-h3"><a href="#23-寄存器重分配setmaxnreg与-epilogue-分块预算">2.3 寄存器重分配（setmaxnreg）与 Epilogue 分块预算</a></li><li class="toc-h3"><a href="#24-smem-流水线深度的容量账本">2.4 SMEM 流水线深度的容量账本</a></li><li class="toc-h2"><a href="#3-第-8-步深度解析双-cta-集群多播与协同-umma-数学">3. 第 8 步深度解析：双 CTA 集群、多播与协同 UMMA 数学</a></li><li class="toc-h3"><a href="#31-协同-umma-的分块矩阵代数与算术强度推导">3.1 协同 UMMA 的分块矩阵代数与算术强度推导</a></li><li class="toc-h3"><a href="#32-跨-cta-分片加载-vs-tma-cluster-multicastmulticastcluster">3.2 跨 CTA 分片加载 vs TMA Cluster Multicast（multicast::cluster）</a></li><li class="toc-h3"><a href="#33-双-cta-跨节点屏障交接与-ctamask-位语义">3.3 双 CTA 跨节点屏障交接与 cta_mask 位语义</a></li><li class="toc-h2"><a href="#4-第-9-步深度解析多消费者-b-切片复用与-tmem-满载">4. 第 9 步深度解析：多消费者 B 切片复用与 TMEM 满载</a></li><li class="toc-h3"><a href="#41-算术强度与-b-操作数带宽减半推导">4.1 算术强度与 B 操作数带宽减半推导</a></li><li class="toc-h3"><a href="#42-第-8-步-第-9-步的五大关键代码变更对照">4.2 第 8 步 → 第 9 步的五大关键代码变更对照</a></li><li class="toc-h2"><a href="#5-端到端性能剖析与-roofline-视角">5. 端到端性能剖析与 Roofline 视角</a></li><li class="toc-h2"><a href="#6-深度推导与自测思考题含原书习题精解">6. 深度推导与自测思考题（含原书习题精解）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

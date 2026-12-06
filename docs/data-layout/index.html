@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 3 章：数据布局代数（Data Layout）与共享内存 Swizzling · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="Stride/Shape 代数、32-Bank 冲突消除与 XOR Swizzle 映射数学" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/data-layout/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link active" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 3 · 完整译文版</div>
+        <h1 class="chapter-title">第 3 章：数据布局代数（Data Layout）与共享内存 Swizzling</h1>
+        <p class="chapter-subtitle">Stride/Shape 代数、32-Bank 冲突消除与 XOR Swizzle 映射数学</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/data-layout/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>本章概览</strong></p>
+<ul>
+<li><strong>数据布局（Data Layout）</strong> 将张量的逻辑索引映射到物理位置。这一映射不仅决定了程序能否读取到正确的数据，还决定了全局内存访问能否合并（Coalesce）、共享内存访问是否会遭遇 Bank 冲突，以及一个分块（Tile）是否具备特定硬件单元所要求的格式。</li>
+<li><strong>Shape-Stride 模型</strong> 通过形状（Shape）和一组步长（Strides）来定义这一映射。将原始索引拆分出更多坐标后，分块（Tiling）依然使用同一模型来表达。具名坐标轴（Named Axes）将物理位置扩展到 TMEM、Warp 线程通道（Lane）和寄存器；而复制（Replication）与偏移（Offset）则分别表示数据副本与固定平移。</li>
+<li><strong>Swizzle（交错重排）</strong> 在不改变 Tile 逻辑形状的前提下重新排列共享内存地址。在元素宽度、对齐方式和访问模式均匹配的情况下，XOR Swizzle 可以将访存分散到不同的内存 Bank 上，从而避免 Bank 冲突。</li>
+</ul>
+</div>
+<p>在同一块 GPU 上，对完全相同的数值执行完全相同的计算，仅因为这些数值在内存中的物理排列方式不同，性能就可能相差一个数量级。</p>
+<p>张量的逻辑索引并没有说明它的字节实际存放在哪里，而硬件对这种物理摆放极其敏感。取决于访问模式，它决定了来自 32 个线程通道（Lane）的加载请求是能够合并成一次内存事务，还是被迫拆分成多达 32 次；决定了访问地址是落入不同的内存 Bank，还是发生碰撞并串行化；还决定了一个分块（Tile）是否具有 Tensor Core 能够直接读取的字节排布。</p>
+<p>机器学习程序通常只通过逻辑形状来描述张量。<strong>数据布局（Data Layout）</strong> 补全了缺失的物理信息：它明确指出了逻辑索引 <code>(i, j, …)</code> 处的元素驻留在何处——无论是在内存中、寄存器中，还是在其他硬件存储空间中。</p>
+<p>本章将从 Shape-Stride 模型出发，随后将同一套记号扩展到 TMEM、寄存器片段（Register Fragment）以及多 GPU 布局。本章最后将介绍 <strong>Swizzling</strong>，它通过重排物理地址来同时改善对同一分块的行向访问与列向访问性能。</p>
+<h2 id="shape-stride-模型">Shape-Stride 模型</h2>
+<p>在引入 GPU 专用布局之前，我们先从 Shape-Stride 模型开始。<strong>形状（Shape）</strong> 给出了张量每个维度的大小；对应的 <strong>步长（Strides）</strong> 说明了当逻辑索引沿某一维度增加 1 时，物理位置需要前进多少个元素。我们将这一对元数据记作 <code>S[(shape) : (strides)]</code>。某个逻辑索引对应的物理位置就是该索引与步长的点积。例如，一个行优先（Row-major）的 <code>4×4</code> 矩阵可以写作：</p>
+<pre><code class="hljs language-text">S[(4, 4) : (4, 1)]
+
+addr(i, j) = i·4 + j·1
+</code></pre>
+<p>PyTorch 和 NumPy 张量已经采用了这一模型：一段扁平的底层存储缓冲区，配合描述如何解释这段存储的 <code>shape</code> 和 <code>strides</code> 元数据。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+
+t = torch.arange(<span class="hljs-number">12</span>).reshape(<span class="hljs-number">3</span>, <span class="hljs-number">4</span>)
+t.shape        <span class="hljs-comment"># torch.Size([3, 4])</span>
+t.stride()     <span class="hljs-comment"># (4, 1)        ← exactly S[(3, 4) : (4, 1)]</span>
+</code></pre>
+<p><code>t</code> 的底层存储仍然是一维的：</p>
+<pre><code class="hljs language-text">[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+</code></pre>
+<p>在这里，<code>t</code> 使用 <code>S[(3, 4) : (4, 1)]</code>：每一行占据 4 个连续元素，同一行中相邻的列在存储中也是相邻的。许多生成视图（View）的操作只需要修改 <code>shape</code> 和 <code>strides</code>，而无需重新排列底层元素。例如，对于二维张量，<code>permute(1, 0)</code> 等价于 <code>t.T</code>：</p>
+<pre><code class="hljs language-python">tt = t.permute(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>)               <span class="hljs-comment"># or t.T</span>
+tt.shape                           <span class="hljs-comment"># torch.Size([4, 3])</span>
+tt.stride()                        <span class="hljs-comment"># (1, 4)        ← strides swapped, no data moved</span>
+tt.untyped_storage().data_ptr() == t.untyped_storage().data_ptr()
+                                   <span class="hljs-comment"># True, still the same underlying storage</span>
+</code></pre>
+<p>转置后的视图使用 <code>S[(4, 3) : (1, 4)]</code>，因此 <code>tt[i, j]</code> 的地址偏移为 <code>i·1 + j·4</code>，恰好对应 <code>t[j, i]</code> 的位置。对连续张量调用 <code>view</code>，或在现有布局兼容时调用 <code>reshape</code>，其工作原理完全相同。NumPy 遵循同样的模型，区别仅在于 NumPy 的 <code>.strides</code> 是以字节（Byte）而非元素个数为单位度量的。</p>
+<h2 id="分块布局tile-layout">分块布局（Tile Layout）</h2>
+<p>GPU Kernel 很少一次性处理整个矩阵，它们通常会将矩阵划分为更小的分块（Tile）。例如，我们可以将一个 <code>8×8</code> 矩阵划分为若干 <code>2×4</code> 的分块，分块之间按行优先顺序存放，且每个分块内部的元素也按行优先顺序存放。</p>
+<p>下面先展示这种排布在逻辑矩阵与物理内存之间的对应关系。</p>
+<div class="callout"><p><strong>交互图示说明（Tile Layout 地址计算）</strong>：原版在线教材在此嵌入了交互式可视化组件（<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/tiled_layout.html">在线查看 <code>tiled_layout.html</code> ↗</a>）。下表静态呈现了该 <code>8×8</code> 矩阵按 <code>2×4</code> 分块后的物理地址排布（每个分块内 8 个元素连续存放）：</p>
+<pre><code class="hljs language-text">逻辑 8×8 矩阵中各位置 (i, j) 对应的物理地址 addr：
+            j=0   j=1   j=2   j=3  |  j=4   j=5   j=6   j=7
+          -------------------------+-------------------------
+i=0 (T0) |    0     1     2     3  |    8     9    10    11  (T1)
+i=1      |    4     5     6     7  |   12    13    14    15
+          -------------------------+-------------------------
+i=2 (T2) |   16    17    18    19  |   24    25    26    27  (T3)
+i=3      |   20    21    22    23  |   28    29    30    31
+          -------------------------+-------------------------
+i=4 (T4) |   32    33    34    35  |   40    41    42    43  (T5)
+i=5      |   36    37    38    39  |   44    45    46    47
+          -------------------------+-------------------------
+i=6 (T6) |   48    49    50    51  |   56    57    58    59  (T7)
+i=7      |   52    53    54    55  |   60    61    62    63
+</code></pre>
+</div>
+<h3 id="将分块表达为布局函数">将分块表达为布局函数</h3>
+<p>要描述上述排布，既需要指明分块在矩阵中的位置，也需要指明元素在分块内部的位置。从逻辑矩阵坐标 <code>(i, j)</code> 出发，先按照原始 <code>8×8</code> 形状将其展平（Flatten）：</p>
+<pre><code class="hljs language-text">x = i·8 + j
+</code></pre>
+<p>将矩阵划分为 <code>2×4</code> 分块后，行坐标被拆分为 4 个分块行（Tile Row）以及每个分块内的 2 行；列坐标被拆分为 2 个分块列（Tile Column）以及每个分块内的 4 列。因此，用于分解 <code>x</code> 的形状为：</p>
+<pre><code class="hljs language-text">(4, 2, 2, 4)
+</code></pre>
+<p>布局函数会按照该形状对 <code>x</code> 进行反展平（Unflatten）：</p>
+<pre><code class="hljs language-text">(c0, c1, c2, c3) = unflatten(x; 4, 2, 2, 4)
+
+c0 = x // 16
+c1 = (x // 8) % 2
+c2 = (x // 4) % 2
+c3 = x % 4
+</code></pre>
+<p>将 <code>x = i·8 + j</code> 代入上式可得：</p>
+<pre><code class="hljs language-text">c0 = i // 2    = tile_row
+c1 = i % 2     = row_in_tile
+c2 = j // 4    = tile_col
+c3 = j % 4     = col_in_tile
+</code></pre>
+<p>接下来将这四个坐标映射到物理地址。每个分块包含 <code>2×4=8</code> 个元素，每个分块行包含 2 个分块，而每个分块内的一行包含 4 个连续元素。因此：</p>
+<p>\[
+\begin{aligned}
+f_D(x)
+&=(c_0\cdot2+c_2)\cdot8+c_1\cdot4+c_3\\
+&=c_0\cdot16+c_1\cdot4+c_2\cdot8+c_3\cdot1.
+\end{aligned}
+\]</p>
+<p>由此得到的布局为：</p>
+<pre><code class="hljs language-text">S[(4, 2, 2, 4) : (16, 4, 8, 1)]
+</code></pre>
+<p>在上面的图示中点击任意单元格，即可将其分块坐标和物理地址与反展平过程及 $f_D(x)$ 的计算结果进行对照。</p>
+<h3 id="通用布局函数">通用布局函数</h3>
+<p>同样的计算可以推广到一般的 Shape-Stride 布局：</p>
+<pre><code class="hljs language-text">S[(e0, e1, ..., en-1) : (s0, s1, ..., sn-1)]
+</code></pre>
+<p>对于一个展平后的逻辑索引 $x$，首先根据形状对其进行反展平：</p>
+<p>\[
+(c_0,c_1,\ldots,c_{n-1})
+=\operatorname{unflatten}(x;e_0,e_1,\ldots,e_{n-1}).
+\]</p>
+<p>然后将所得坐标与步长求点积：</p>
+<p>\[
+f_D(x)=\sum_{k=0}^{n-1}c_k s_k.
+\]</p>
+<p>形状（Shape）决定了如何将 $x$ 分解为多维坐标，而步长（Strides）决定了这些坐标如何映射到物理位置。上面的分块布局正是选取形状 <code>(4, 2, 2, 4)</code> 与步长 <code>(16, 4, 8, 1)</code> 的结果。</p>
+<h2 id="具名坐标轴从线性地址到物理坐标">具名坐标轴：从线性地址到物理坐标</h2>
+<p>前面讨论的布局将每个元素映射到一个一维线性内存地址。然而，某些 GPU 存储空间需要不止一个坐标才能确定物理位置。TMEM 和寄存器片段（Register Fragment）就是两个直接的例子。</p>
+<h3 id="二维-tmem-地址空间">二维 TMEM 地址空间</h3>
+<p>Blackwell 的 TMEM 本质上是二维的。每个 CTA 拥有 128 条 Lane 行（Lane Row）以及最多 512 个 32-bit 列（Column）。因此，TMEM 中的一个位置必须同时由 Lane 坐标和列坐标来确定。</p>
+<figure class="book-figure"><img src="../assets/images/tmem_grid.png" alt="TMEM 采用二维地址空间，包含 128 条 TLane 行与最多 512 个 TCol 列；图中所示累加器占据 128×256 区域" loading="lazy" /><figcaption>TMEM 采用二维地址空间，包含 128 条 TLane 行与最多 512 个 TCol 列；图中所示累加器占据 128×256 区域</figcaption></figure>
+<p>单一的线性内存坐标轴无法区分这两个维度。我们使用 <code>@TLane</code> 和 <code>@TCol</code> 来分别表示 TMEM 的 Lane 轴与列轴。例如，一个 <code>128×256</code> 的累加器分块可以写作：</p>
+<pre><code class="hljs language-text">S[(128, 256) : (1@TLane, 1@TCol)]
+
+(row, col) = unflatten(x; 128, 256)
+f_D(x) = row@TLane + col@TCol
+</code></pre>
+<p>在这里，$f_D(x)$ 不再返回单个整数地址，而是同时给出 <code>TLane=row</code> 和 <code>TCol=col</code>。相比之下，普通的线性内存只有一个地址轴 <code>@m</code>。如果把该标签显式写出，一个行优先的 <code>8×16</code> 内存分块即为：</p>
+<pre><code class="hljs language-text">S[(8, 16) : (16@m, 1@m)]
+
+(row, col) = unflatten(x; 8, 16)
+f_D(x) = (row·16 + col)@m
+</code></pre>
+<h3 id="寄存器片段register-fragment">寄存器片段（Register Fragment）</h3>
+<p>具名坐标轴同样出现在 Tensor Core 使用的寄存器片段中。考虑一个 m8n8 风格的片段：在逻辑上，它是一个包含 64 个元素的 <code>8×8</code> 分块；在物理上，这些元素分布在一个 Warp 的 32 个线程通道（Lane）中，因此每个 Lane 持有两个片段槽位（Fragment Slot）。</p>
+<p>因此，仅有 Lane ID 并不足以唯一确定一个元素。它的物理位置由两部分构成：归属哪一个 Lane，以及占据该 Lane 内的哪一个片段槽位。对于该布局：</p>
+<pre><code class="hljs language-text">laneid = row·4 + col//2
+reg    = col%2
+</code></pre>
+<p>下图展示了该 <code>8×8</code> 分块是如何分布在 Warp 的各个 Lane 与寄存器槽位中的。</p>
+<div class="callout"><p><strong>交互图示说明（线程与寄存器布局）</strong>：原版在线教材在此嵌入了交互式可视化组件（<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/thread_register.html">在线查看 <code>thread_register.html</code> ↗</a>）。下表静态展示了 <code>8×8</code> 逻辑矩阵各单元映射到的 <code>(laneid, reg)</code> 物理位置（如单元格 43 位于 <code>(r5, c3)</code>，对应 <code>L21:r1</code>）：</p>
+<pre><code class="hljs language-text">      c0      c1      c2      c3      c4      c5      c6      c7
+r0 | L0:r0   L0:r1   L1:r0   L1:r1   L2:r0   L2:r1   L3:r0   L3:r1
+r1 | L4:r0   L4:r1   L5:r0   L5:r1   L6:r0   L6:r1   L7:r0   L7:r1
+r2 | L8:r0   L8:r1   L9:r0   L9:r1   L10:r0  L10:r1  L11:r0  L11:r1
+r3 | L12:r0  L12:r1  L13:r0  L13:r1  L14:r0  L14:r1  L15:r0  L15:r1
+r4 | L16:r0  L16:r1  L17:r0  L17:r1  L18:r0  L18:r1  L19:r0  L19:r1
+r5 | L20:r0  L20:r1  L21:r0 [L21:r1] L22:r0  L22:r1  L23:r0  L23:r1
+r6 | L24:r0  L24:r1  L25:r0  L25:r1  L26:r0  L26:r1  L27:r0  L27:r1
+r7 | L28:r0  L28:r1  L29:r0  L29:r1  L30:r0  L30:r1  L31:r0  L31:r1
+</code></pre>
+</div>
+<p>在左侧 <code>Logical 8×8 Matrix</code> 中点击位于第 <code>r5</code> 行、第 <code>c3</code> 列的单元格 43，图示会显示逻辑元素 <code>(5, 3)</code> 由 Lane 21 持有，并占据该 Lane 内的片段槽位 1。</p>
+<p>我们用 <code>@laneid</code> 和 <code>@reg</code> 来表示这两个坐标。<code>@laneid</code> 轴代表 Warp 内部的 Lane ID；<code>@reg</code> 代表该 Lane 局部的片段槽位。这里的 <code>@reg</code> 是布局中的一个 Lane 局部坐标；具体硬件指令仍可能将多个低精度元素打包进同一个 32-bit 硬件寄存器中。</p>
+<p>该 <code>8×8</code> 分块可以写作：</p>
+<pre><code class="hljs language-text">S[(8, 4, 2) : (4@laneid, 1@laneid, 1@reg)]
+
+(c0, c1, c2) = unflatten(x; 8, 4, 2)
+             = (row, col//2, col%2)
+
+f_D(x) = (c0·4 + c1)@laneid + c2@reg
+</code></pre>
+<h2 id="复制与偏移replication-and-offset">复制与偏移（Replication and Offset）</h2>
+<h3 id="在-tmem-中跨-warp-广播缩放因子">在 TMEM 中跨 Warp 广播缩放因子</h3>
+<p>分块缩放矩阵乘加（Block-scaled MMA）并不是某一种具体的数据类型，而是一类带有逐块缩放因子（Per-block Scale Factor）的低精度 MMA 运算家族。常见的 Blackwell 格式包括 MXFP8 和 NVFP4。对于此处讨论的局部分块缩放，MXFP8 沿 K 维度每 32 个元素共享一个 E8M0 缩放因子，而 NVFP4 沿 K 维度每 16 个 E2M1 FP4 元素共享一个 E4M3 缩放因子。</p>
+<p>无论哪种格式，核心思想都是相同的：沿 K 维度将矩阵 A 和 B 划分为若干缩放块（Scale Block），并为每个块分配一个缩放因子。如果每个缩放块沿 K 维度包含 <code>K_blk</code> 个元素，那么包含元素 <code>k</code> 的缩放块编号为：</p>
+<pre><code class="hljs language-text">sfk = k // K_blk
+</code></pre>
+<p>从数学上看，分块缩放 MMA 等价于先用对应的缩放因子对 A 和 B 的元素进行缩放，再执行矩阵乘加：</p>
+<pre><code class="hljs language-text">A_real[m, k] = A_low[m, k] · SFA[m, k // K_blk]
+B_real[k, n] = B_low[k, n] · SFB[n, k // K_blk]
+D = C + A_real × B_real
+</code></pre>
+<p>其中 <code>SFA[m, sfk]</code> 是矩阵 A 第 <code>m</code> 行、第 <code>sfk</code> 个 K 缩放块的缩放因子；<code>SFB[n, sfk]</code> 是矩阵 B 第 <code>n</code> 列对应的缩放因子。</p>
+<p>下面以 NVFP4 的 SFA 为例，说明这些缩放因子是如何摆放在 TMEM 中的。该例取 <code>M = 128</code> 且 <code>SF_K = 4</code>。每个缩放因子占 1 字节，因此逻辑上 <code>128×4</code> 的 SFA 共包含：</p>
+<pre><code class="hljs language-text">128 rows × 4 bytes/row = 512 bytes
+</code></pre>
+<p>负责搬运这份数据的 <code>tcgen05.cp.32x128b.warpx4</code> 指令具有 <code>.32x128b</code> 基础形状：32 条局部 Lane，每条 Lane 128 bit（即 16 字节）。因此它的基础分块（Base Tile）总容量同样是：</p>
+<pre><code class="hljs language-text">32 local lanes × 16 bytes/lane = 512 bytes
+</code></pre>
+<p>两者大小恰好吻合。然而，基础分块只有 32 个 Lane 位置，因此 128 个不同的 <code>m</code> 无法各自占据一条独立的 Lane。取而代之，我们将 <code>m</code> 拆分为：</p>
+<pre><code class="hljs language-text">local_lane = m % 32
+Mgroup     = m // 32
+</code></pre>
+<p><code>local_lane</code> 用于选择 32 条 Lane 之一，而 <code>Mgroup</code> 用于选择该 Lane 上的一个 TCol。对于某条固定的局部 Lane <code>l</code>，四组 SFA 行会并排存放：</p>
+<pre><code class="hljs language-text">TCol 0: SFA[l,      0:4]
+TCol 1: SFA[l + 32, 0:4]
+TCol 2: SFA[l + 64, 0:4]
+TCol 3: SFA[l + 96, 0:4]
+</code></pre>
+<p>每一行 SFA 包含 4 个单字节缩放因子，正好填满一个 32-bit 的 TCol 单元。坐标 <code>sfk = 0…3</code> 用于选择该单元内的具体字节。因此，完整的打包规则为：</p>
+<pre><code class="hljs language-text">local_lane = m % 32
+Mgroup     = m // 32
+TCol       = Mgroup
+byte       = sfk
+
+byte_offset = TCol·4 + byte
+</code></pre>
+<p>例如，<code>SFA[64, 2]</code> 的 <code>local_lane = 0</code> 且 <code>Mgroup = 2</code>，所以它位于局部 Lane 0 上 TCol 2 的第 2 字节。<code>SFA[0, 2]</code>、<code>SFA[32, 2]</code>、<code>SFA[64, 2]</code> 和 <code>SFA[96, 2]</code> 都落在局部 Lane 0 上，但分别占据 TCol 0、1、2 和 3，它们并不会共享同一个 TMEM 单元。</p>
+<p>至此，一份完整的 <code>128×4</code> SFA 已经被打包进了一个 32-Lane 基础分块中。执行分块缩放的 <code>tcgen05.mma</code> 会通过四个 32-Lane 分区（Partition）来读取 TMEM，并且要求每个分区都在相同的局部 Lane、TCol 和字节位置上提供完整的缩放因子分块。因此，<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#tcgen05-mma-block-scaling">PTX ISA</a> 要求将 SFA 和 SFB 都复制到全部四个分区中：</p>
+<pre><code class="hljs language-text">partition 0: TLane 0…31
+partition 1: TLane 32…63
+partition 2: TLane 64…95
+partition 3: TLane 96…127
+</code></pre>
+<p><code>.warpx4</code> 修饰符会将打包好的基础分块组播（Multicast）到这四个分区中。若 <code>p = 0…3</code> 表示分区索引，则物理 Lane 坐标为：</p>
+<pre><code class="hljs language-text">TLane = local_lane + 32·p
+</code></pre>
+<p>TCol 和字节坐标保持不变。因此，<code>SFA[64, 2]</code> 会同时出现在四个 <code>(TLane, TCol, byte)</code> 坐标上：<code>(0,2,2)</code>、<code>(32,2,2)</code>、<code>(64,2,2)</code> 和 <code>(96,2,2)</code>。</p>
+<p>这里出现了两组彼此无关的“4”。四个 <code>Mgroup</code> 沿 TCol 方向打包了 128 个逻辑 <code>m</code> 行；而四个分区（Partition）则是将该打包分块沿 TLane 方向做出的四份物理副本。交互图示同时展示了这两个方向。</p>
+<p>SFB 遵循完全相同的硬件规则，只是用矩阵 B 的列索引 <code>n</code> 替换了矩阵 A 的行索引 <code>m</code>。例如，当 <code>N = 128</code> 且 <code>SF_K = 4</code> 时，其基础打包规则为 <code>local_lane = n % 32</code>、<code>TCol = n // 32</code> 和 <code>byte = sfk</code>；随后 <code>.warpx4</code> 会将其复制到全部四个 32-Lane 分区。</p>
+<h3 id="用复制记号表示多个物理位置">用复制记号表示多个物理位置</h3>
+<p>前文定义的函数 $f_D(x)$ 只为每个逻辑元素 $x$ 返回单一位置，无法表达 <code>.warpx4</code> 创建的额外副本。因此，我们在基础布局后追加 <code>R[shape : strides]</code>。例如，<code>R[n : s@axis]</code> 引入一个独立的副本坐标 <code>r = 0…n-1</code>，并产生 <code>r·s@axis</code> 的偏移。</p>
+<p>对于上述 TMEM 示例，沿 <code>TLane</code> 轴的四份副本可以写作：</p>
+<pre><code class="hljs language-text">S[(32, …) : (1@TLane, …)] + R[4 : 32@TLane]
+</code></pre>
+<p>在 <code>R[4 : 32@TLane]</code> 中，<code>r</code> 取值 <code>0</code>、<code>1</code>、<code>2</code> 和 <code>3</code>，分别产生 <code>0</code>、<code>32</code>、<code>64</code> 和 <code>96</code> 的 <code>TLane</code> 偏移。复制项并不会增加新的逻辑数据，它只是记录了这些副本所在的物理位置。</p>
+<p>下图展示了 SFA 如何被打包进单个 32-Lane 基础分块，以及 <code>.warpx4</code> 如何将该分块复制到四个 TMEM 分区。</p>
+<div class="callout"><p><strong>交互图示说明（TMEM 中的缩放因子打包与 <code>.warpx4</code> 广播）</strong>：原版在线教材在此嵌入了交互式可视化组件（<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/sf_tmem.html">在线查看 <code>sf_tmem.html</code> ↗</a>）。以下示意图归纳了打包与四分区广播结构：</p>
+<pre><code class="hljs language-text">32-Lane 基础分块（每条 local_lane 占 4 个 TCol × 4B = 16B）：
+  local_lane l (0..31) | TCol 0: SFA[l, 0:4] | TCol 1: SFA[l+32, 0:4] | TCol 2: SFA[l+64, 0:4] | TCol 3: SFA[l+96, 0:4]
+
+经 .warpx4 (R[4 : 32@TLane]) 广播到 128 条 TLane：
+  Partition 0 (TLane  0..31 ) ← 完整基础分块副本 #0   (例: SFA[64,2] → ( 0, 2, byte 2))
+  Partition 1 (TLane 32..63 ) ← 完整基础分块副本 #1   (例: SFA[64,2] → (32, 2, byte 2))
+  Partition 2 (TLane 64..95 ) ← 完整基础分块副本 #2   (例: SFA[64,2] → (64, 2, byte 2))
+  Partition 3 (TLane 96..127) ← 完整基础分块副本 #3   (例: SFA[64,2] → (96, 2, byte 2))
+</code></pre>
+</div>
+<p>点击任意 SFA 单元格，即可查看它在 32-Lane 基础分块中的位置，以及经过 <code>.warpx4</code> 后在四个 TMEM 分区中的具体位置。</p>
+<h3 id="gpu-网格中的复制与偏移">GPU 网格中的复制与偏移</h3>
+<p>相同的复制结构也可以用来描述多 GPU 布局。<strong>GPU 网格（GPU Mesh）</strong> 将多块 GPU 沿着一个或多个逻辑设备轴组织起来。一个 <code>2×2</code> 的 GPU 网格包含 4 块 GPU，每块由坐标 <code>(@gpuid_x, @gpuid_y)</code> 唯一标识。</p>
+<p>首先定义一个沿 <code>@gpuid_y</code> 切分（Sharded）的基础布局：</p>
+<pre><code class="hljs language-text">base = S[(2, 4, 8) : (1@gpuid_y, 8@m, 1@m)]
+</code></pre>
+<p>将三个逻辑坐标记为 <code>(y, row, col)</code>。在该基础布局下，元素 <code>(1, 2, 3)</code> 映射到：</p>
+<pre><code class="hljs language-text">gpuid_y = 1
+m = 2·8 + 3 = 19
+</code></pre>
+<p>加上复制项后得到：</p>
+<pre><code class="hljs language-text">base + R[2 : 1@gpuid_x]
+
+Element (1, 2, 3) → devices {(0, 1), (1, 1)}, local offset = 19
+</code></pre>
+<p>复制项 <code>R[2 : 1@gpuid_x]</code> 将该元素同时放置在 <code>gpuid_x = 0</code> 和 <code>gpuid_x = 1</code> 两块设备上。而固定偏移（Fixed Offset）的行为则截然不同：</p>
+<pre><code class="hljs language-text">base + O[1@gpuid_x]
+
+Element (1, 2, 3) → device (1, 1), local offset = 19
+</code></pre>
+<p>这一偏移将基础位置沿 <code>@gpuid_x</code> 平移一个位置，但不会创建副本。下图将这两种情况与完全切分（Fully Sharded）布局进行了对比。通过控件可以在完全切分、切分 + 复制（Shard + Replica）和切分 + 偏移（Shard + Offset）三种模式之间切换。</p>
+<div class="callout"><p><strong>交互图示说明（GPU Mesh 分布式布局对比）</strong>：原版在线教材在此嵌入了交互式可视化组件（<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/tile_distributed.html">在线查看 <code>tile_distributed.html</code> ↗</a>）。三种分布式布局对逻辑元素 <code>(y=1, row=2, col=3)</code> 的映射对照如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>布局模式</th>
+<th>记号表达式</th>
+<th>持有该元素的设备集合 <code>(gpuid_x, gpuid_y)</code></th>
+<th>设备内局部偏移 <code>@m</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>完全切分（Fully Sharded）</td>
+<td><code>S[(2, 2, 4, 4) : (1@gpuid_x, 1@gpuid_y, 4@m, 1@m)]</code></td>
+<td>唯一设备（按 x、y 双轴切分）</td>
+<td>对应分片内局部偏移</td>
+</tr>
+<tr>
+<td>切分 + 复制（Shard + Replica）</td>
+<td><code>base + R[2 : 1@gpuid_x]</code></td>
+<td><code>{(0, 1), (1, 1)}</code>（两份副本）</td>
+<td><code>19</code></td>
+</tr>
+<tr>
+<td>切分 + 偏移（Shard + Offset）</td>
+<td><code>base + O[1@gpuid_x]</code></td>
+<td><code>{(1, 1)}</code>（仅单份平移）</td>
+<td><code>19</code></td>
+</tr>
+</tbody>
+</table></div>
+</div>
+<p>点击任意单元格即可查看哪些设备持有对应的逻辑元素。</p>
+<h2 id="swizzle-布局">Swizzle 布局</h2>
+<p>本章介绍的最后一种布局用于解决共享内存（Shared Memory）中的 Bank 冲突问题。</p>
+<p>现代 NVIDIA GPU 将共享内存划分为 32 个内存 Bank。连续的 32-bit 字依次映射到连续的 Bank 上。对于本章采用的 Bank 宽度，字节地址 <code>addr</code> 所属的 Bank 为：</p>
+<pre><code class="hljs language-text">bank = (addr // 4) % 32
+</code></pre>
+<p>如果同一个处理批次中的多个访问落入了同一个 Bank 内的不同地址，硬件就必须将它们串行执行，这就是 <strong>Bank 冲突（Bank Conflict）</strong>。反之，如果多个线程通道读取的是同一个地址，硬件可以将该字广播（Broadcast）给这些通道，从而不会产生冲突。</p>
+<p>一条 Warp 指令可能会根据其访问位宽被拆分为多个处理批次。Nsight Compute 将每一个批次称为一个 <strong>Wavefront</strong>。对于连续且对齐的访问，单个 Wavefront 最多搬运 128 字节：从 32 个 Bank 中各取 4 字节。因此，每个 Lane 访问 4 字节时，全部 32 个 Lane 处于同一个 Wavefront；每个 Lane 访问 8 字节时，每 16 个 Lane 组成一个 Wavefront；每个 Lane 访问 16 字节时，每 8 个 Lane 组成一个 Wavefront。Bank 冲突只在同一个 Wavefront 内部进行判定。例如，在 8 字节访问中，即使 Lane 0 和 Lane 16 访问了同一个 Bank，它们也不会彼此冲突，因为二者分属不同的 Wavefront。</p>
+<p>张量程序常常需要沿多个方向访问同一个分块（Tile）。矩阵代码可能在某个时刻读取连续的一行，而在另一个时刻提取一列。简单布局通常只能照顾其中一种访问模式。在行优先分块中，同一行相邻元素地址连续，通常能分散到不同的 Bank 上；而同一列相邻元素之间相隔一个行步长（Row Stride），如果该步长恰好匹配 Bank 映射周期，来自多个 Lane 的访问就会集中到同一个 Bank 上。列优先布局则面临完全相反的权衡。</p>
+<p><strong>Swizzling（地址交错重排）</strong> 通过改变物理地址排列（同时保持分块的逻辑形状不变）来缓解这一问题。一种常见手法是将行索引的一部分按位异或（XOR）到列索引中，使目标访问模式更均匀地分散到各个 Bank 上。</p>
+<p>下面的 <code>8×8</code> 交互示例将 32 个物理 Bank 简化为 8 个。在左侧的普通行优先布局中，同一列的 8 个元素占据了同一个 Bank 中的不同地址：</p>
+<pre><code class="hljs language-text">bank = logical_col
+</code></pre>
+<p>因此，选中第 3 列会把全部 8 次访问都发送到 Bank 3，造成 8 路（8-way）Bank 冲突。</p>
+<p>右侧的布局应用了 XOR Swizzle：</p>
+<pre><code class="hljs language-text">mapped_col = logical_col XOR row
+bank       = mapped_col
+</code></pre>
+<p><code>XOR</code> 表示按位异或运算。它将同一个逻辑列在不同行上映射到不同的 Bank。例如，读取 <code>logical_col = 0</code> 会将第 <code>0…7</code> 行分别映射到 Bank <code>0…7</code>，因此全部 8 次访问可以并行完成。</p>
+<div class="callout"><p><strong>交互图示说明（8×8 XOR Swizzle）</strong>：原版在线教材在此嵌入了交互式可视化组件（<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/swizzle_8x8.html">在线查看 <code>swizzle_8x8.html</code> ↗</a>）。下表对比了普通行优先与 XOR Swizzle 下，每个物理 Bank 位置 <code>(row, bank)</code> 存放的原始逻辑列号：</p>
+<pre><code class="hljs language-text">普通行优先 (bank = col)              XOR Swizzle (bank = col ^ row)
+        B0 B1 B2 B3 B4 B5 B6 B7              B0 B1 B2 B3 B4 B5 B6 B7
+row 0 |  0  1  2  3  4  5  6  7      row 0 |  0  1  2  3  4  5  6  7
+row 1 |  0  1  2  3  4  5  6  7      row 1 |  1  0  3  2  5  4  7  6
+row 2 |  0  1  2  3  4  5  6  7      row 2 |  2  3  0  1  6  7  4  5
+row 3 |  0  1  2  3  4  5  6  7      row 3 |  3  2  1  0  7  6  5  4
+row 4 |  0  1  2  3  4  5  6  7      row 4 |  4  5  6  7  0  1  2  3
+row 5 |  0  1  2  3  4  5  6  7      row 5 |  5  4  7  6  1  0  3  2
+row 6 |  0  1  2  3  4  5  6  7      row 6 |  6  7  4  5  2  3  0  1
+row 7 |  0  1  2  3  4  5  6  7      row 7 |  7  6  5  4  3  2  1  0
+</code></pre>
+</div>
+<p>点击某个列索引，即可对比普通行优先布局与 XOR Swizzle 的 Bank 映射结果：前者需要 8 个周期，后者只需 1 个周期。</p>
+<p>作为对照，下面这幅 NVIDIA 官方 PTX ISA 图示展示了 K-major 128B Swizzling 布局。它与上面的右侧“With Swizzle (XOR)”面板一一对应：两者使用了完全相同的 XOR 规则来置换每一行中的 8 个位置。</p>
+<figure class="book-figure"><img src="../assets/images/async-warpgroup-smem-layout-128B-k.png" alt="NVIDIA PTX ISA 中的 K-major 128B Swizzling 布局（每个单元格代表一个 128-bit 元素）" loading="lazy" /><figcaption>NVIDIA PTX ISA 中的 K-major 128B Swizzling 布局（每个单元格代表一个 128-bit 元素）</figcaption></figure>
+<p><em>NVIDIA PTX ISA 中的 K-major 128B Swizzling 布局。每个单元格代表一个 128-bit 元素。来源：<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/">NVIDIA PTX ISA</a>。</em></p>
+<p>两张图中的数字看起来不同，仅仅是因为编号方案不同。在每一行中，我们的演示图用 <code>0–7</code> 来标示每个元素原本的逻辑列号；而官方图示则将整个 <code>8×8</code> 矩阵从 <code>0</code> 到 <code>63</code> 连续编号。</p>
+<p>例如，在我们的演示图中，第 1 行包含的逻辑列标签为 <code>1, 0, 3, 2, 5, 4, 7, 6</code>。官方图示在同样排列的基础上加上该行的起始偏移 <code>8</code>，从而得到 <code>9, 8, 11, 10, 13, 12, 15, 14</code>。</p>
+<p>我们将图中的每一个 128-bit 单元格称为一个 16 B 的 <strong>扇区（Sector）</strong>。在 <code>SWIZZLE_128B</code> 中，一个原子块（Atom）的每一行包含 8 个扇区，总宽度为 128 B。在常见的 4 字节 Bank 粒度下，一个扇区内的 4 个 32-bit 字映射到 4 个相邻 Bank，因此一整行恰好覆盖全部 32 个 Bank。Swizzle 使用行坐标对该行内的 8 个扇区执行 XOR 置换。</p>
+<p>一个 <code>SWIZZLE_128B</code> 原子块包含 8 行，因此其总大小为 <code>8 × 128 B = 1024 B</code>。需要注意的是，<code>128 B</code> 指的是每个原子块行沿连续维度的宽度，而非整个原子块的总大小。原子块（Atom）是地址置换的最小重复单元；更大的分块是通过平铺（Tiling）多个原子块构成的。</p>
+<div class="callout"><p><strong>交互图示说明（SWIZZLE_128B 布局与读取周期）</strong>：原版在线教材在此嵌入了交互式可视化组件（<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/swizzle_128B.html">在线查看 <code>swizzle_128B.html</code> ↗</a>）。在 <code>SWIZZLE_128B</code> 原子块中，每个 16 B 扇区 <code>s ∈ {0..7}</code> 覆盖连续 4 个 Bank <code>[4s, 4s+1, 4s+2, 4s+3]</code>；对任意固定逻辑列跨 8 行读取时，8 个访问分别命中互不重叠的 8 组 Bank（如 <code>Bank 0..3, 4..7, …, 28..31</code>），单周期无冲突完成。</p>
+</div>
+<p>图中的每个单元格代表一个 16 B 扇区。逐步步进读取周期，即可看到 XOR 如何将一次列访问分散到不同的 Bank 上。</p>
+<p>其他 Swizzle 模式采用相同的层级结构，区别仅在于行宽不同。<code>SWIZZLE_64B</code> 和 <code>SWIZZLE_32B</code> 的原子块尺寸分别为 <code>8 × 64 B</code> 和 <code>8 × 32 B</code>。</p>
+<p>下图直接对比了这些原子块，同时还包含一种不使用 XOR Swizzle 的 16 B 交错（Interleaved）模式。</p>
+<div class="callout"><p><strong>交互图示说明（各格式 Swizzle 原子块对比）</strong>：原版在线教材在此嵌入了交互式可视化组件（<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/swizzle_atom_general.html">在线查看 <code>swizzle_atom_general.html</code> ↗</a>）。四种模式的核心几何规格如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Swizzle 模式</th>
+<th>原子块形状（行 × 行宽）</th>
+<th>原子块总大小</th>
+<th>每行 16 B 扇区数</th>
+<th>XOR 置换规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SWIZZLE_128B</code></td>
+<td><code>8 × 128 B</code></td>
+<td><code>1024 B</code></td>
+<td>8</td>
+<td><code>sector' = sector XOR (row % 8)</code></td>
+</tr>
+<tr>
+<td><code>SWIZZLE_64B</code></td>
+<td><code>8 × 64 B</code></td>
+<td><code>512 B</code></td>
+<td>4</td>
+<td><code>sector' = sector XOR (row % 4)</code></td>
+</tr>
+<tr>
+<td><code>SWIZZLE_32B</code></td>
+<td><code>8 × 32 B</code></td>
+<td><code>256 B</code></td>
+<td>2</td>
+<td><code>sector' = sector XOR (row % 2)</code></td>
+</tr>
+<tr>
+<td>16 B Interleaved（无 XOR）</td>
+<td><code>8 × 16 B</code></td>
+<td><code>128 B</code></td>
+<td>1</td>
+<td>无 XOR 重排</td>
+</tr>
+</tbody>
+</table></div>
+</div>
+<p>选择一种 Swizzle 格式与数据类型，即可查看对应的原子块形状（<code>8 × N B</code>）。将鼠标悬停在某个单元格上，即可看到该元素在原子块内被重映射到了何处。</p>
+<p>应当如何选择 Swizzle 模式？一条实用的经验法则是：<strong>选用当前分块所能支持的行宽最大的原子块</strong>。一个行宽为 <code>N</code> 字节的原子块要求分块沿连续维度的宽度至少为 <code>N</code> 字节，并且最好能被 <code>N</code> 整除。</p>
+<p>对于宽度至少为 128 字节（例如 64 个 <code>float16</code> 元素）的行，<code>SWIZZLE_128B</code> 通常是首选。如果连续维度窄于 128 字节，则退而选用所支持的最大替代方案：<code>SWIZZLE_64B</code> 或 <code>SWIZZLE_32B</code>。</p>
+<p>对于上面展示的 fp16 访问模式，<code>SWIZZLE_128B</code> 使得连续行读取与跨 8 行的列读取均无 Bank 冲突。但这一保证仅在元素位宽、Swizzle 模式和访问模式均与硬件描述符匹配时才成立；改变元素位宽、对齐方式或访问模式都可能重新引入冲突。</p>
+<p>在工程实践中，程序员不会手动计算经过 Swizzle 的地址。完整的映射可以看作两步：<code>S[...]</code> 首先将逻辑元素映射到 <code>@m</code> 轴上的线性内存地址，随后 Swizzle 再对该地址进行重排。由于 XOR 置换不是仿射变换（Affine Transformation），Swizzle 本身不属于仿射布局的一部分，而是与仿射布局复合在一起的一层独立地址变换。</p>
+<p>访问同一分块的所有操作都必须使用相同的 Swizzle 模式，实际的地址变换则由复合布局统一处理。不同的硬件单元会施加不同的 Swizzle 约束，而且这些约束还会随着 GPU 架构的演进而变化。下一章将深入探讨这些跨代约束。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../performance/"><span class="pager-dir">← 上一章 (Ch 2)</span><span class="pager-title">性能优化与 Roofline 原则</span></a>
+        <a class="pager-card next" href="../layout-generations/"><span class="pager-dir">下一章 (Ch 4) →</span><span class="pager-title">跨代硬件布局演进</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#shape-stride-模型">Shape-Stride 模型</a></li><li class="toc-h2"><a href="#分块布局tile-layout">分块布局（Tile Layout）</a></li><li class="toc-h3"><a href="#将分块表达为布局函数">将分块表达为布局函数</a></li><li class="toc-h3"><a href="#通用布局函数">通用布局函数</a></li><li class="toc-h2"><a href="#具名坐标轴从线性地址到物理坐标">具名坐标轴：从线性地址到物理坐标</a></li><li class="toc-h3"><a href="#二维-tmem-地址空间">二维 TMEM 地址空间</a></li><li class="toc-h3"><a href="#寄存器片段register-fragment">寄存器片段（Register Fragment）</a></li><li class="toc-h2"><a href="#复制与偏移replication-and-offset">复制与偏移（Replication and Offset）</a></li><li class="toc-h3"><a href="#在-tmem-中跨-warp-广播缩放因子">在 TMEM 中跨 Warp 广播缩放因子</a></li><li class="toc-h3"><a href="#用复制记号表示多个物理位置">用复制记号表示多个物理位置</a></li><li class="toc-h3"><a href="#gpu-网格中的复制与偏移">GPU 网格中的复制与偏移</a></li><li class="toc-h2"><a href="#swizzle-布局">Swizzle 布局</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

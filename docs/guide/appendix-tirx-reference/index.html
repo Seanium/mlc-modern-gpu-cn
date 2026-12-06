@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>附录 C：TIRx CUDA 语言参考手册（类型、Buffer、控制流与同步） · 交互精学版 · Modern GPU Programming</title>
+  <meta name="description" content="数据类型、多级存储 Buffer、循环控制流、线程同步原语与解析器工具" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../appendix-tirx-reference/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link active" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">App C · 交互精学版</div>
+        <h1 class="chapter-title">附录 C：TIRx CUDA 语言参考手册（类型、Buffer、控制流与同步）</h1>
+        <p class="chapter-subtitle">数据类型、多级存储 Buffer、循环控制流、线程同步原语与解析器工具</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../../appendix-tirx-reference/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本精学版将完整的 TIRx 语言参考重构为一份<strong>面向 GPU Kernel 工程师的快速检索手册与 CUDA C++ / PTX 映射总表</strong>。你可以按需速查每一种数据类型、内存作用域、寻址代数、缓冲区元操作、控制流语义、硬件同步/栅栏指令以及解析期元编程工具，并借助展开的底层硬件状态机与推导避免常见的死锁、竞态与编译器降级陷阱。</p>
+<h2 id="tirx-到-cuda-ptx-的三层映射总览">TIRx 到 CUDA / PTX 的三层映射总览</h2>
+<p>编写高性能 Blackwell / Hopper TIRx 核函数时，务必清晰区分三个时间/抽象层级：<strong>解析期（Parse Time）</strong>、<strong>带类型 TIRx IR 层（Typed TIRx IR）</strong>与<strong>降级后的 CUDA C++ / 内联 PTX 层</strong>。</p>
+<pre><code class="hljs language-text">+------------------------------------------------------------------------------+
+| 1. 解析期 (Parse Time / TVMScript -&gt; TIRx)                                    |
+|    T.meta_var   | @T.inline (LEGB 展开) | @T.meta_class (打包状态 + T.bind_) |
+|    T.constexpr  | @T.jit.specialize(...) 静态剪枝                             |
++--------------------------------------+---------------------------------------+
+                                       v
++------------------------------------------------------------------------------+
+| 2. 带类型 TIRx IR 层 (Typed TIRx)                                             |
+|    类型系统: PrimType(dtype) / PtrType(PrimType, scope) / TensorType          |
+|    绑定语义: T.let -&gt; 不可变 Bind (进入 arith::Analyzer)                      |
+|             Scalar (x: T.int32) -&gt; 1-elem local Tensor (可变 load/store)     |
+|    内存模型: global / shared / shared.dyn (单 Arena) / local / tmem (列地址)  |
+|    控制流:   if/else, T.if_then_else, serial/unroll/vectorized/grid, while   |
++--------------------------------------+---------------------------------------+
+                                       v
++------------------------------------------------------------------------------+
+| 3. CUDA C++ / 内联 PTX 产物 (nvcc / ptxas -&gt; SASS)                            |
+|    __shared__ / extern __shared__ + cuLaunchKernelEx(sharedMemBytes)          |
+|    寄存器 SROA 提升 / *(float4*) 向量化访存 / __shfl_xor_sync                 |
+|    bar.sync / elect.sync / mbarrier.* / fence.proxy.async / tcgen05.* / mapa  |
++------------------------------------------------------------------------------+
+</code></pre>
+<hr>
+<h2 id="速查表-1数据类型类型系统与跨-cta-指针重解释">速查表 1：数据类型、类型系统与跨 CTA 指针重解释</h2>
+<h3 id="dtype-cuda-类型完整映射"><code>dtype</code> → CUDA 类型完整映射</h3>
+<p>每一个标量或向量 <code>Expr</code> 均通过 <code>.ty</code> 暴露其高层类型 <code>PrimType</code>，通过 <code>.ty.dtype</code> 暴露其底层比特级类型 <code>dtype</code>；指针表达式的 <code>.ty</code> 则是 <code>PtrType(PrimType(dtype), scope)</code>。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">TIRx <code>dtype</code> / 类型</th>
+<th style="text-align:left">生成的 CUDA 类型</th>
+<th style="text-align:left">位宽 / 字节数</th>
+<th style="text-align:left">典型工程用途与硬件映射</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>float32</code></td>
+<td style="text-align:left"><code>float</code></td>
+<td style="text-align:left">32 bit (4 B)</td>
+<td style="text-align:left">FP32 累加器、Softmax / Epilogue 标量计算</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>float16</code></td>
+<td style="text-align:left"><code>half</code></td>
+<td style="text-align:left">16 bit (2 B)</td>
+<td style="text-align:left">Tensor Core FP16 输入输出矩阵分块</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>bfloat16</code></td>
+<td style="text-align:left"><code>nv_bfloat16</code></td>
+<td style="text-align:left">16 bit (2 B)</td>
+<td style="text-align:left">Tensor Core BF16 训练/推理主流精度</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>int32</code></td>
+<td style="text-align:left"><code>int</code></td>
+<td style="text-align:left">32 bit (4 B)</td>
+<td style="text-align:left">索引、循环计数器、相位跟踪器</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>uint8</code></td>
+<td style="text-align:left"><code>uchar</code></td>
+<td style="text-align:left">8 bit (1 B)</td>
+<td style="text-align:left">字节级原始缓冲、量化权重/缩放因子</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>bool</code></td>
+<td style="text-align:left"><code>bool</code></td>
+<td style="text-align:left">1 bit (逻辑) / 1 B</td>
+<td style="text-align:left">谓词掩码、条件分支与选举结果</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>float8_e4m3fn</code></td>
+<td style="text-align:left">FP8 E4M3 类型</td>
+<td style="text-align:left">8 bit (1 B)</td>
+<td style="text-align:left">Hopper / Blackwell FP8 Tensor Core 输入</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>float4_e2m1fn</code></td>
+<td style="text-align:left">FP4 E2M1 类型</td>
+<td style="text-align:left">4 bit (0.5 B)</td>
+<td style="text-align:left">Blackwell NVFP4 / MXFP4 低精度矩阵乘</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>float32x4</code>（及其他向量 <code>dtype</code>）</td>
+<td style="text-align:left"><code>float4</code>（对应 CUDA 向量类型）</td>
+<td style="text-align:left">128 bit (16 B)</td>
+<td style="text-align:left">单条 <code>LDG.E.128</code> / <code>STG.E.128</code> 向量化访存寄存器</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>PtrType(PrimType(T), scope)</code></td>
+<td style="text-align:left"><code>T*</code>（附带作用域语义）</td>
+<td style="text-align:left">64 bit（global）/ 32 bit（shared 等）</td>
+<td style="text-align:left"><code>B.data</code>、<code>B.ptr_to(...)</code>、<code>T.reinterpret</code> 输出</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>向量化访存零拷贝写法：</strong> 直接在 <code>T.alloc_local((1,), &quot;float32x4&quot;)</code> 声明 <code>float4</code> 寄存器，并对 <code>global</code> 指针声明 <code>float32x4</code> 视图（<code>A4 = T.decl_tensor(A.data, ty_args=[T.Tensor((N // 4,), &quot;float32x4&quot;)])</code>）。执行 <code>v[0] = A4[tx]</code> 与 <code>O4[tx] = v[0]</code> 时，CUDA 代码生成器会直接发射：</p>
+<pre><code class="hljs language-c++">v_ptr[<span class="hljs-number">0</span>]                   = *(float4*)(A_ptr + tx * <span class="hljs-number">4</span>);
+*(float4*)(O_ptr + tx * <span class="hljs-number">4</span>) = v_ptr[<span class="hljs-number">0</span>];
+</code></pre>
+<p>这保证编译器生成 16 字节对齐的宽指令，避免逐标量拆包。</p>
+</div>
+<h3 id="指针handle规则与跨-cta-集群重解释流水线">指针（<code>handle</code>）规则与跨 CTA 集群重解释流水线</h3>
+<ul>
+<li>缓冲区是类型为 <code>TensorType</code> 的 <code>Var</code>，其 <code>.data</code> 投射出的指针 <code>Expr</code> <strong>不可变</strong>（不必是 <code>Var</code>）。</li>
+<li>指针绑定<strong>不可重新赋值</strong>；更换指针必须绑定到新名称（未加类型注解赋值会创建不可变 <code>Bind</code>）。</li>
+<li><strong>跨 CTA 地址重解释（Cluster Shared Memory）：</strong> 当通过 PTX <code>mapa</code> 指令获取同一 Cluster 内另一 CTA（例如 CTA 0）的 <code>mbarrier</code> 共享内存地址时，需要完成“原始 64 位整数 → 带作用域指针 → 张量视图”的三步转换：</li>
+</ul>
+<pre><code class="hljs language-text">mbar.ptr_to([0])  ──[T.ptx.mapa.u64(..., cta_rank=0)]──&gt;  mapped[0] : uint64 (local)
+                                                               │
+                                   T.reinterpret(..., ty=PtrType(&quot;uint64&quot;, &quot;shared&quot;))
+                                                               │
+                                                               v
+                                             ptr : PtrType(PrimType(&quot;uint64&quot;), &quot;shared&quot;)
+                                                               │
+                          T.decl_tensor(ptr, ty_args=[T.Tensor((1,), &quot;uint64&quot;, scope=&quot;shared&quot;, layout=&quot;default&quot;)])
+                                                               │
+                                                               v
+                                           remote_mbar : TensorType((1,), &quot;uint64&quot;, shared)
+</code></pre>
+<hr>
+<h2 id="速查表-2内存作用域寻址代数与缓冲区-api">速查表 2：内存作用域、寻址代数与缓冲区 API</h2>
+<h3 id="五大内存作用域scope全景对比">五大内存作用域（Scope）全景对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left"><code>scope</code></th>
+<th style="text-align:left">推荐创建 / 声明 API</th>
+<th style="text-align:left">生成的 CUDA / PTX</th>
+<th style="text-align:left">物理存储与可见性</th>
+<th style="text-align:left">核心硬件与编译器约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>&quot;global&quot;</code></td>
+<td style="text-align:left">参数注解 <code>T.Tensor(...)</code> / <code>T.decl_tensor</code></td>
+<td style="text-align:left"><code>T* __restrict__</code></td>
+<td style="text-align:left">设备 HBM/GDDR，全 Grid 可见</td>
+<td style="text-align:left">建议标注 <code>align=16</code> 以支持向量化加载</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>&quot;shared&quot;</code></td>
+<td style="text-align:left"><code>T.alloc_shared(shape, dtype)</code></td>
+<td style="text-align:left"><code>__shared__ alignas(64) T x[N];</code></td>
+<td style="text-align:left">SM 片上 SMEM，CTA 内共享</td>
+<td style="text-align:left">大小必须在编译期静态确定</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>&quot;shared.dyn&quot;</code></td>
+<td style="text-align:left">单次 <code>T.alloc_tensor(..., scope=&quot;shared.dyn&quot;)</code> + <code>T.decl_tensor</code> 或 <code>SMEMPool</code></td>
+<td style="text-align:left"><code>extern __shared__ __align__(64) T smem[];</code></td>
+<td style="text-align:left">SM 片上 SMEM，启动期定大小</td>
+<td style="text-align:left"><strong>每个核函数严格仅允许一次 <code>alloc_tensor</code></strong>；其余均为字节偏移视图</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>&quot;local&quot;</code></td>
+<td style="text-align:left"><code>T.alloc_local(shape, dtype)</code> / <code>T.local_scalar</code> / <code>x: T.int32 = 0</code></td>
+<td style="text-align:left"><code>alignas(64) T r_ptr[N];</code></td>
+<td style="text-align:left">线程私有寄存器（静态索引）或 Local Memory（动态索引/溢出）</td>
+<td style="text-align:left">静态索引经 <code>nvcc</code>/<code>ptxas</code> SROA 提升至寄存器，<code>alignas(64)</code> 无性能代价</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>&quot;tmem&quot;</code></td>
+<td style="text-align:left"><code>tcgen05.alloc</code> + <code>T.cuda.decl_tmem(col_addr, ...)</code></td>
+<td style="text-align:left"><code>tcgen05.alloc</code> / <code>ld</code> / <code>st</code> / <code>cp</code> / <code>mma</code> / <code>dealloc</code></td>
+<td style="text-align:left">Blackwell SM 专用 Tensor Memory（512 列）</td>
+<td style="text-align:left"><strong>不可直接指针寻址</strong>；必须显式单 Warp 分配并最终释放；视图使用 <code>.sub[...]</code> 切片</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="非-tmem-缓冲区的统一寻址公式与-layout-实例化">非 TMEM 缓冲区的统一寻址公式与 Layout 实例化</h3>
+<p>对任何基于指针的缓冲区（<code>global</code>、<code>shared</code>、<code>shared.dyn</code>、<code>local</code>），张量对象本质上是“基址指针 + 形状/布局元数据”，其逻辑坐标 $\mathbf{c} = (i_0, i_1, \dots)$ 到物理元素地址的映射严格满足：</p>
+<p>\[\text{addr}\big(\text{buffer}[\mathbf{c}]\big) = \text{buffer.data} + \text{elem\_offset} + \text{layout.apply}(\mathbf{c},\; \text{shape})[\text{"m"}]\]</p>
+<p>其中 $\text{layout.apply}(\cdot)[\text{"m"}]$ 表示按内存轴（memory axis <code>&quot;m&quot;</code>）投影出的线性元素偏移量。以 $4 \times 8$ 的 <code>float32</code> 缓冲区执行相同逻辑语句 <code>B[i, j] = A[i, j] + 1</code> 为例，仅改变声明元数据即可得到完全不同的 CUDA 索引算术：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">声明意图</th>
+<th style="text-align:left">TIRx <code>T.decl_tensor</code> 写法</th>
+<th style="text-align:left"><code>layout</code> / 字节偏移</th>
+<th style="text-align:left">生成的 CUDA 索引表达式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">默认行主序（Row-major）</td>
+<td style="text-align:left"><code>T.Tensor((4, 8), &quot;float32&quot;, scope=&quot;global&quot;)</code></td>
+<td style="text-align:left"><code>layout=&quot;default&quot;</code>（步长 <code>(8, 1)</code>）</td>
+<td style="text-align:left"><code>B_ptr[((i * 8) + j)]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">列主序（Col-major）</td>
+<td style="text-align:left"><code>layout=TileLayout(S[(4, 8):(1, 4)])</code></td>
+<td style="text-align:left">步长 <code>(1, 4)</code></td>
+<td style="text-align:left"><code>B_ptr[((j * 4) + i)]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">偏移视图（Shifted View）</td>
+<td style="text-align:left"><code>T.ptr_byte_offset(p, 64 * 4, ty=T.Ptr(&quot;float32&quot;, &quot;global&quot;))</code></td>
+<td style="text-align:left">基址前移 256 B（64 个元素）</td>
+<td style="text-align:left"><code>B_ptr[(((i * 8) + j) + 64)]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">行填充步长 16（Padded Stride）</td>
+<td style="text-align:left"><code>layout=TileLayout(S[(4, 8):(16, 1)])</code></td>
+<td style="text-align:left">步长 <code>(16, 1)</code></td>
+<td style="text-align:left"><code>B_ptr[((i * 16) + j)]</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="动态共享内存启动协议与-smempool-速查">动态共享内存启动协议与 <code>SMEMPool</code> 速查</h3>
+<ol>
+<li><strong>自动启动参数传递机制：</strong> 当核函数包含 <code>scope=&quot;shared.dyn&quot;</code> 分配时（例如 128 个 <code>float32</code> = 512 B），编译器会自动在设备核函数的 <code>tirx.kernel_launch_params</code> 属性末尾追加 <code>&quot;tirx.use_dyn_shared_memory&quot;</code>，并在主机端启动调用 <code>T.call_packed(..., gridDim.x, blockDim.x, 512)</code> 的末尾传入总字节数，最终在运行时填入 <code>cuLaunchKernelEx</code> 的 <code>config.sharedMemBytes</code>。开发者<strong>无需</strong>手写该字节数。</li>
+<li><strong><code>SMEMPool</code> 内存池常用接口：</strong>
+<ul>
+<li><code>pool = SMEMPool()</code>：创建基于 <code>shared.dyn</code> 单一 Arena 的递增式（bump）分配器。</li>
+<li><code>pool.alloc(shape, dtype, align=128)</code>：按指定对齐（如 128 B 对齐 TMA/Swizzle）切分共享内存分块。</li>
+<li><code>pool.alloc_tcgen05_mma_AB(shape, dtype)</code>：自动推断并构造兼容 Blackwell <code>tcgen05</code> MMA 的 Swizzle 布局分块。</li>
+<li><code>pool.move_base_to(offset)</code>：回退游标，在生命周期不重叠的阶段（例如 Mainloop → Epilogue）复用同一片 SMEM 空间。</li>
+<li><code>pool.commit()</code>：锁定并固化整个 Arena 的最终总字节大小（亦可预留存放 TMEM 列地址的共享内存槽位）。</li>
+</ul>
+</li>
+</ol>
+<h3 id="talloclocal1-vs-可变标量-vs-tlet-三方对比"><code>T.alloc_local((1,), ...)</code> vs 可变标量 vs <code>T.let</code> 三方对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">特性维度</th>
+<th style="text-align:left">单元素局部缓冲区 <code>p = T.alloc_local((1,), &quot;int32&quot;)</code></th>
+<th style="text-align:left">可变标量 <code>p: T.int32 = 0</code> / <code>T.local_scalar(&quot;int32&quot;)</code></th>
+<th style="text-align:left">不可变绑定 <code>n: T.let = M * K</code> / <code>T.let[T.int32]</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>TIRx IR 形态</strong></td>
+<td style="text-align:left"><code>TensorType((1,), &quot;int32&quot;, &quot;local&quot;)</code></td>
+<td style="text-align:left"><strong>与左列结构完全相同</strong>（<code>assert_structural_equal</code> 通过）</td>
+<td style="text-align:left">标量 <code>Var</code> + 单个 <code>Bind</code> 节点（非缓冲区）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>读写语法</strong></td>
+<td style="text-align:left"><code>p[0] = 0; p[0] += 1</code></td>
+<td style="text-align:left"><code>p = 0; p += 1</code>（解析期自动补 <code>[0]</code> 语法糖）</td>
+<td style="text-align:left">仅定义时赋值一次，后续只读</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>作用域选择</strong></td>
+<td style="text-align:left"><code>alloc_local</code> / <code>alloc_shared</code></td>
+<td style="text-align:left"><code>T.local_scalar</code> / <code>T.shared_scalar</code> / <code>T.alloc_scalar</code></td>
+<td style="text-align:left">纯值，无物理内存分配</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>生成的 CUDA</strong></td>
+<td style="text-align:left"><code>alignas(64) int p_ptr[1];</code>（经 SROA 入寄存器）</td>
+<td style="text-align:left">同左</td>
+<td style="text-align:left"><code>int half = m * 2;</code>（常直接被内联替换或 CSE）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>arith::Analyzer</code> 传播</strong></td>
+<td style="text-align:left">不可传播（视为可变内存 load <code>buf[0]</code>）</td>
+<td style="text-align:left">同左（无法保留范围与模集合）</td>
+<td style="text-align:left"><strong><code>Analyzer::Bind</code> 完整传播</strong>常量界、整除性与对齐</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>适用场景</strong></td>
+<td style="text-align:left">显式数组化局部状态、传给 PTX 输出参数</td>
+<td style="text-align:left"><code>while</code> 循环计数器、mbarrier <code>phase</code>、累加器</td>
+<td style="text-align:left">派生常量、步长/对齐因子、越界消除前提条件</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>关于 <code>alignas(64)</code> 与 SROA 的工程事实：</strong> TIRx 缓冲区的 <code>data_alignment</code> 默认采用 <code>runtime::kAllocAlignment</code>（64 字节），因此代码生成器会在 <code>local</code> 数组声明上打印 <code>alignas(64)</code>。只要数组下标在编译期可静态解析（如 <code>T.unroll</code> 展开后的 <code>r[0..3]</code> 或标量 <code>p[0]</code>），<code>nvcc</code>/<code>ptxas</code> 会通过聚合体标量替换（SROA）直接将其提升到物理寄存器，不会占用可寻址的 Local Memory，该对齐标注是完全零开销的。仅当动态索引导致数组真正溢出至 Local Memory 时才会产生过度对齐。</p>
+</div>
+<h3 id="blackwell-tensor-memorytmem生命周期状态机">Blackwell Tensor Memory（<code>tmem</code>）生命周期状态机</h3>
+<p>TMEM 不支持普通指针读写，只能由 <code>tcgen05</code> 指令族（<code>mma</code> / <code>ld</code> / <code>st</code> / <code>cp</code>）访问，并遵循严格的 4 阶段 Warp 统一生命周期：</p>
+<pre><code class="hljs language-text">[Stage 1: 单 Warp 分配]
+  addr = T.alloc_shared((1,), &quot;uint32&quot;)
+  if warp_id == alloc_warp:
+      tcgen05.alloc.cta_group::{g}.sync.aligned.shared::cta.b32(&amp;addr[0], 512)
+       │
+       v  T.cuda.cta_sync()  ── 确保所有 Warp 看到写入 SMEM 的列地址 addr[0]
+[Stage 2: 视图声明与零拷贝切片]
+  acc  = T.cuda.decl_tmem(addr[0], ty_args=[T.Tensor((CTA_M, 512), &quot;float32&quot;, scope=&quot;tmem&quot;, layout=tmem_layout)])
+  acc0 = acc.sub[:, :128]     # 列区间 [0, 128)   ── 共享同一 TMEM 分配
+  acc1 = acc.sub[:, 128:256]  # 列区间 [128, 256) ── 共享同一 TMEM 分配
+       │
+       v  执行全部 tcgen05.mma / ld / st / cp 并等待完成
+       v  T.cuda.cta_sync()  ── 确保所有 Warp 结束对 TMEM 的读写访问
+[Stage 3: 归还许可并释放 (由同一 alloc_warp 执行)]
+  if warp_id == alloc_warp:
+      tcgen05.relinquish_alloc_permit.cta_group::{g}.sync.aligned()
+      tcgen05.dealloc.cta_group::{g}.sync.aligned.b32(addr[0], 512)
+</code></pre>
+<h3 id="零拷贝缓冲区元操作-api-速查表">零拷贝缓冲区元操作 API 速查表</h3>
+<p>下列方法<strong>仅修改编译期元数据或地址表达式</strong>，本身不产生任何运行时数据拷贝：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">API 调用</th>
+<th style="text-align:left">语义说明</th>
+<th style="text-align:left">生成的 CUDA 等价形式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>B.data</code></td>
+<td style="text-align:left">获取带类型的基址指针 <code>Expr</code></td>
+<td style="text-align:left"><code>B_ptr</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>B.ptr_to([i, j])</code></td>
+<td style="text-align:left">取指定逻辑元素的地址（<code>address_of</code>），用于传参给内联原语/函数</td>
+<td style="text-align:left"><code>&amp;B_ptr[...]</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>T.decl_tensor(A.data, ty_args=[T.Tensor((N//4,), &quot;float32x4&quot;)])</code></td>
+<td style="text-align:left">构造向量化访问视图</td>
+<td style="text-align:left"><code>*(float4*)(A_ptr + tx * 4)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>A.view(64, 4)</code></td>
+<td style="text-align:left">改变逻辑形状（或指定新 <code>layout=</code>），共享底层存储</td>
+<td style="text-align:left"><code>A2_ptr[tx * 4 + j]</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>A2.permute(1, 0)</code></td>
+<td style="text-align:left">交换轴顺序（转置布局步长），共享底层存储</td>
+<td style="text-align:left"><code>At_ptr[(j * 4) + i]</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>R_flat = T.decl_tensor(R.data, ty_args=[T.Tensor((8,), &quot;float32&quot;, scope=&quot;local&quot;, layout=&quot;default&quot;)])</code></td>
+<td style="text-align:left">将含线程轴布局（如 <code>1 @ laneid</code>）的分布式 <code>local</code> 张量重解释为当前 Lane 的私有稠密寄存器视图（可再 <code>.view(2, 4)</code>）</td>
+<td style="text-align:left"><code>alignas(64) float R_flat_ptr[8];</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="速查表-3控制流原语与一致发散执行安全矩阵">速查表 3：控制流原语与一致/发散执行安全矩阵</h2>
+<h3 id="控制流原语-cuda-映射表">控制流原语 → CUDA 映射表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">TIRx 控制流写法</th>
+<th style="text-align:left">语义与注意事项</th>
+<th style="text-align:left">生成的 CUDA 形式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>if cond: ... else: ...</code></td>
+<td style="text-align:left">显式分支；支持 <code>tx &lt; 128</code> 线程守卫或 <code>T.cuda.elect_sync()</code></td>
+<td style="text-align:left"><code>if (cond) { ... } else { ... }</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>T.if_then_else(cond, a, b)</code></td>
+<td style="text-align:left">表达式级无显式控制流选择（具体机器指令由后端决定）</td>
+<td style="text-align:left"><code>(cond) ? a : b</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>for i in range(n):</code> / <code>T.serial(n)</code></td>
+<td style="text-align:left">顺序循环（<code>ptxas</code> 仍可能自动展开）；支持 <code>break</code>/<code>continue</code></td>
+<td style="text-align:left"><code>for (int i = 0; i &lt; n; ++i)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>for i in T.unroll(n):</code></td>
+<td style="text-align:left">编译期完全展开为直线型顺序语句（无循环指令）</td>
+<td style="text-align:left">$n$ 条顺序展开语句</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>for i in T.vectorized(n):</code></td>
+<td style="text-align:left">向量化循环（用于生成宽向量指令）</td>
+<td style="text-align:left">向量化访存/算术语句</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>for i, j in T.grid(8, 8):</code></td>
+<td style="text-align:left">多维嵌套循环简写</td>
+<td style="text-align:left">嵌套 <code>for</code> 循环</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>while cond:</code></td>
+<td style="text-align:left">条件循环；计数器必须使用可变标量（如 <code>i: T.int32 = 0</code>）</td>
+<td style="text-align:left"><code>while (1) { if (!(i_ptr[0] &lt; 64)) break; ... }</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="uniform-vs-divergent-控制流安全矩阵">Uniform vs. Divergent 控制流安全矩阵</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">操作</th>
+<th style="text-align:left">允许线程/Warpgroup 发散？</th>
+<th style="text-align:left">错误放置在发散分支内的后果</th>
+<th style="text-align:left">正确工程实践</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">普通算术、全局/局部访存</td>
+<td style="text-align:left">允许</td>
+<td style="text-align:left">无（仅可能影响 SIMT 吞吐）</td>
+<td style="text-align:left">直接用 <code>if tx &lt; 128:</code> 等守卫</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>T.cuda.cta_sync()</code> (<code>__syncthreads()</code>)</td>
+<td style="text-align:left"><strong>禁止</strong>（全 CTA 必须一致到达）</td>
+<td style="text-align:left">其他线程/Warpgroup 永不到达 → <strong>永久死锁</strong></td>
+<td style="text-align:left">放在全 CTA 统一路径；单 WG 同步改用 <code>warpgroup_sync(id)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>T.cuda.warpgroup_sync(id)</code></td>
+<td style="text-align:left">允许不同 WG 走不同分支，但<strong>该 WG 内 128 线程必须一致到达</strong></td>
+<td style="text-align:left">同 WG 内发散 → 死锁；并发复用同 ID → 同步错乱</td>
+<td style="text-align:left">为并发活跃的 WG 分配独立 ID（如 <code>wg_id + 10</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>MBarrier.init()</code>（高层封装）</td>
+<td style="text-align:left"><strong>禁止嵌套在排除 <code>threadIdx.x == 0</code> 的发散分支中</strong></td>
+<td style="text-align:left">内部隐含 <code>if (threadIdx.x &lt; 1)</code> 守卫，被外层过滤导致屏障未初始化 → <strong>unspecified launch failure</strong></td>
+<td style="text-align:left">在 CTA 统一路径调用 <code>MBarrier.init()</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>T.ptx.mbarrier.init.shared__cta.b64</code></td>
+<td style="text-align:left">需由调用方主动收窄为单线程</td>
+<td style="text-align:left">无自动守卫；多线程并发重复初始化 → 状态损坏</td>
+<td style="text-align:left">显式包裹在单线程守卫（如 <code>if warp_id == 0: if T.cuda.elect_sync():</code>）中</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="速查表-4cuda-c-ptx-内联原语总表与硬件状态机">速查表 4：CUDA C++ / PTX 内联原语总表与硬件状态机</h2>
+<h3 id="核心-tirx-cuda-c-ptx-映射总表">核心 TIRx → CUDA C++ / PTX 映射总表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">分类</th>
+<th style="text-align:left">TIRx 原语 / 写法</th>
+<th style="text-align:left">生成的 CUDA / PTX 目标</th>
+<th style="text-align:left">关键语义与参数说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>线程坐标</strong></td>
+<td style="text-align:left"><code>T.cuda.block_idx(&quot;x&quot;)</code> / <code>thread_idx(&quot;x&quot;)</code> / <code>warp_id()</code> / <code>lane_id()</code></td>
+<td style="text-align:left"><code>blockIdx.x</code> / <code>threadIdx.x</code> / Warp ID / Lane ID</td>
+<td style="text-align:left">与 <code>T.device_entry(launch=T.cuda.LaunchConfig(grid=..., block=...))</code> 配套</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>块级同步</strong></td>
+<td style="text-align:left"><code>T.cuda.cta_sync()</code></td>
+<td style="text-align:left"><code>__syncthreads()</code> (<code>bar.sync 0</code>)</td>
+<td style="text-align:left">同步整个 CTA 全部线程，严禁放在发散分支</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Warp 同步</strong></td>
+<td style="text-align:left"><code>T.cuda.warp_sync()</code></td>
+<td style="text-align:left"><code>__syncwarp()</code> (<code>bar.warp.sync</code>)</td>
+<td style="text-align:left">同步当前 Warp 内线程</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Warpgroup 同步</strong></td>
+<td style="text-align:left"><code>T.cuda.warpgroup_sync(id)</code></td>
+<td style="text-align:left"><code>bar.sync id, 128</code>（命名屏障）</td>
+<td style="text-align:left">硬件提供 16 个命名屏障（ID <code>0..15</code>），同步单个 WG</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>单 Lane 选举</strong></td>
+<td style="text-align:left"><code>T.cuda.elect_sync()</code></td>
+<td style="text-align:left"><code>elect.sync</code></td>
+<td style="text-align:left">仅在<strong>当前 Warp 内</strong>选出 1 个活跃 Lane（不保证是 Lane 0）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Mbarrier 初始化</strong></td>
+<td style="text-align:left"><code>T.ptx.mbarrier.init.shared__cta.b64(bar.data, count)</code></td>
+<td style="text-align:left"><code>mbarrier.init.shared::cta.b64</code></td>
+<td style="text-align:left">初始化位于 SMEM 的 64 位 mbarrier，设置期望到达数 <code>count</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Mbarrier 等待</strong></td>
+<td style="text-align:left"><code>T.cuda.mbarrier_wait(bar.data, phase)</code></td>
+<td style="text-align:left"><code>mbarrier.try_wait.parity.*</code> 自旋等待</td>
+<td style="text-align:left">阻塞直至屏障内部相位 $\neq$ 传入的 <code>phase</code>；返回后需 <code>phase ^= 1</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Warp Shuffle</strong></td>
+<td style="text-align:left"><code>T.gpu_warp_shuffle_xor(0xFFFFFFFF, val, delta, 32, 32)</code></td>
+<td style="text-align:left"><code>__shfl_xor_sync(0xFFFFFFFF, val, delta, 32)</code></td>
+<td style="text-align:left">与 <code>lane_id ^ delta</code> 交换寄存器值，构建蝴蝶归约</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>异步代理栅栏</strong></td>
+<td style="text-align:left"><code>T.ptx.fence.proxy.async_.shared__cta()</code></td>
+<td style="text-align:left"><code>fence.proxy.async.shared::cta</code></td>
+<td style="text-align:left">保证线程（generic proxy）写 SMEM 先于异步代理（TMA store / MMA）读 SMEM</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>屏障初始化栅栏</strong></td>
+<td style="text-align:left"><code>T.ptx.fence.mbarrier_init.release.cluster()</code></td>
+<td style="text-align:left"><code>fence.mbarrier_init.release.cluster</code></td>
+<td style="text-align:left">保证 mbarrier 初始化对 Cluster 内后续 arrive / wait 可见</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TMEM 回写栅栏</strong></td>
+<td style="text-align:left"><code>T.ptx.tcgen05.fence__after_thread_sync()</code></td>
+<td style="text-align:left"><code>tcgen05.fence::after_thread_sync</code></td>
+<td style="text-align:left"><code>tcgen05</code> 回写路径保守定序栅栏（用于 TMEM 读回前；TMA→MMA 路径不需要）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>集群地址映射</strong></td>
+<td style="text-align:left"><code>T.ptx.mapa.u64(dst, smem_ptr, cta_rank)</code></td>
+<td style="text-align:left"><code>mapa.u64</code></td>
+<td style="text-align:left">将本 CTA SMEM 地址映射为同 Cluster 内目标 <code>cta_rank</code> 的地址</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TMEM 生命周期</strong></td>
+<td style="text-align:left"><code>T.ptx[&quot;tcgen05.alloc.cta_group::{g}.sync.aligned.shared::cta.b32&quot;]</code><br><code>T.ptx[&quot;tcgen05.relinquish_alloc_permit.cta_group::{g}.sync.aligned&quot;]</code><br><code>T.ptx[&quot;tcgen05.dealloc.cta_group::{g}.sync.aligned.b32&quot;]</code></td>
+<td style="text-align:left">对应同名 <code>tcgen05.*</code> PTX 指令</td>
+<td style="text-align:left">Warp 统一预留/归还许可/释放 Blackwell TMEM 列</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>其他硬件指令族</strong></td>
+<td style="text-align:left"><code>T.ptx.*</code> / <code>T.cuda.*</code> 下的 <code>cp.async</code>（LDGSTS）、<code>cp.async.bulk.tensor</code>（TMA）、<code>ldmatrix</code> / <code>stmatrix</code>、<code>tcgen05.*</code>（Blackwell MMA）、<code>atomic_add</code>、<code>fence</code></td>
+<td style="text-align:left">对应同名 PTX / CUDA 指令</td>
+<td style="text-align:left">详见 <code>tvm_tirx.backend.cuda</code> 后端 API</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>原始 CUDA 注入</strong></td>
+<td style="text-align:left"><code>T.cuda.func_call(name, *args, SOURCE, ty=...)</code></td>
+<td style="text-align:left">原样发射 <code>__device__</code> 函数并生成 <code>name(args...)</code> 调用</td>
+<td style="text-align:left">无对应内联原语时的终极逃生通道</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="四大同步机制的硬件不变量与防错要点">四大同步机制的硬件不变量与防错要点</h3>
+<h4>1. Mbarrier 相位翻转状态机（Phase-Flip Invariant）</h4>
+<p>Mbarrier 内部维护一个 1-bit 相位位 $p_{\text{hw}} \in \{0, 1\}$（初始化后为 $0$）。每当该屏障的期望到达计数（arrive count + tx-bytes）归零并完成一次阶段转换时，硬件自动翻转 $p_{\text{hw}} \leftarrow p_{\text{hw}} \oplus 1$。</p>
+<ul>
+<li><strong>等待谓词：</strong> <code>T.cuda.mbarrier_wait(bar, phase)</code> 的阻塞条件是 $p_{\text{hw}} == \text{phase}$，放行条件是 $p_{\text{hw}} \neq \text{phase}$。</li>
+<li><strong>循环不变量：</strong> 消费者本地维护标量 <code>phase: T.int32 = 0</code>，每次 <code>mbarrier_wait</code> 返回后<strong>必须立刻执行 <code>phase ^= 1</code></strong>。</li>
+</ul>
+<pre><code class="hljs language-text">迭代 k      | 等待前 p_hw | 传入 phase | 异步完成翻转后 p_hw | wait 返回条件 (p_hw != phase) | 返回后操作
+------------+-------------+------------+---------------------+-------------------------------+------------
+k = 0 (初始)|      0      |     0      |      0 -&gt; 1         | 1 != 0  (放行!)               | phase ^= 1 (变 1)
+k = 1       |      1      |     1      |      1 -&gt; 0         | 0 != 1  (放行!)               | phase ^= 1 (变 0)
+k = 2       |      0      |     0      |      0 -&gt; 1         | 1 != 0  (放行!)               | phase ^= 1 (变 1)
+[反例: k=1 忘翻转]  1     |     0 (错) |  (生产者尚未完成!)   | 1 != 0  (立即误放行 -&gt; 脏读!)  | 数据静默损坏!
+</code></pre>
+<h4>2. <code>T.cuda.elect_sync()</code> 两级选举守卫</h4>
+<p><code>elect.sync</code> 的硬件语义是“在当前 Warp 的活跃掩码中选出 1 条 Lane 返回真”，因此一个含 4 个 Warp 的 CTA 若直接写 <code>if T.cuda.elect_sync():</code>，会有 <strong>4 个线程</strong>（每个 Warp 各 1 个）同时执行！在发射单次 TMA（<code>Tx.apply</code>）或单次 <code>tcgen05.commit</code> 时，必须使用两级守卫将其精确收窄为 CTA 唯一线程：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+    <span class="hljs-keyword">if</span> T.cuda.elect_sync():
+        <span class="hljs-comment"># 严格仅有 1 个线程到达此处（但不假定其一定是 lane 0）</span>
+        ...
+</code></pre>
+<h4>3. 命名 Warpgroup 屏障（16 槽位分配纪律）</h4>
+<p>硬件共提供 16 个命名屏障（ID <code>0..15</code>）。当 Warp Specialization 将不同 Warpgroup 分配到不同任务分支（如 Producer WG vs Consumer WG 0 / WG 1）时：</p>
+<ul>
+<li><strong>严禁</strong>在分支内调用 <code>T.cuda.cta_sync()</code>；</li>
+<li>每个独立 Warpgroup 调用 <code>T.cuda.warpgroup_sync(barrier_id)</code>；</li>
+<li>若多个 Warpgroup 的同步在时间上可能重叠，必须分配互不冲突的 ID（如 <code>warpgroup_sync(wg_id + 10)</code>）；仅当上一次使用某 ID 的同步彻底完成后，方可复用该 ID。</li>
+</ul>
+<h4>4. 三大内存栅栏（Fence）的精确作用边</h4>
+<ul>
+<li><strong>线程写 SMEM → 异步引擎读 SMEM</strong>：必须插入 <code>T.ptx.fence.proxy.async_.shared__cta()</code>，跨越通用内存代理（Generic Proxy）到异步代理（Async Proxy，供 TMA Store 或 MMA 消费）的可见性边界。</li>
+<li><strong>初始化 mbarrier → Cluster 内到达/等待</strong>：初始化完成后插入 <code>T.ptx.fence.mbarrier_init.release.cluster()</code>，保证屏障初始元数据对整个 Cluster 可见。</li>
+<li><strong>TMEM 读回边</strong>：在 <code>tcgen05</code> 回写后、线程从 TMEM 读回寄存器前，插入保守定序栅栏 <code>T.ptx.tcgen05.fence__after_thread_sync()</code>（注意：TMA → MMA 路径不需要此栅栏）。</li>
+</ul>
+<h3 id="warp-butterfly-all-reducetgpuwarpshufflexor位级展开">Warp Butterfly All-Reduce（<code>T.gpu_warp_shuffle_xor</code>）位级展开</h3>
+<p>在 32 线程 Warp 中，执行 5 轮步长 $\Delta \in \{16, 8, 4, 2, 1\}$ 的 <code>v[0] += T.gpu_warp_shuffle_xor(0xFFFFFFFF, v[0], delta, 32, 32)</code>，每一轮都将 lane 编号按第 $\log_2 \Delta$ 位翻转配对求和：</p>
+<p>\[\text{Round } r \;(\Delta = 2^{4-r}): \quad v[\ell] \leftarrow v[\ell] + v[\ell \oplus \Delta], \quad \forall \ell \in [0, 31]\]</p>
+<p>经过 $\log_2 32 = 5$ 轮后，32 条 Lane 的本地寄存器均持有完整的全 Warp 总和 $\sum_{\ell=0}^{31} v_0[\ell]$（在参考示例中 $v_0[\ell] = 31 - \ell$，最终所有 Lane 均得到 $\sum_{k=0}^{31} k = \frac{31 \times 32}{2} = 496$），全程无 SMEM 访存且无需额外同步。</p>
+<hr>
+<h2 id="速查表-5解析期parse-time元编程工具对比">速查表 5：解析期（Parse-Time）元编程工具对比</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">工具</th>
+<th style="text-align:left">作用阶段</th>
+<th style="text-align:left">核心语义</th>
+<th style="text-align:left">生成的 IR 产物</th>
+<th style="text-align:left">工程使用要点与常见误区</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>T.meta_var(x)</code></td>
+<td style="text-align:left">解析期</td>
+<td style="text-align:left">原样返回 Python 对象 <code>x</code>，保留解析期句柄或元组元数据</td>
+<td style="text-align:left"><strong>无</strong>（在解析期直接使用其 Python 值，如喂给 <code>T.unroll(widths[0])</code>）</td>
+<td style="text-align:left">不会绕过 TVMScript 常规标量赋值规则；<strong>不会</strong>让运行时值随输入更新自动重算（持久化调度器必须在游标更新后的任务循环体内重算 Tile 坐标）；形状/指令宽度/TMA Box 应在 <code>@T.function</code> 外部工厂函数预计算</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>@T.inline</code></td>
+<td style="text-align:left">解析期</td>
+<td style="text-align:left">在每个调用点把函数体直接内联展开</td>
+<td style="text-align:left">展开后的 TIRx 语句（<strong>无设备函数调用</strong>）</td>
+<td style="text-align:left">遵循 Python 词法作用域（LEGB）与延迟绑定；参数名会遮蔽外层同名变量</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>@T.meta_class</code></td>
+<td style="text-align:left">解析期</td>
+<td style="text-align:left">标记普通 Python 类，其实例作为解析期元值聚合多个缓冲区/标量</td>
+<td style="text-align:left">实例字段通过 <code>T.bind_(...)</code> 绑定为普通 IR 缓冲区/标量，无类对象开销</td>
+<td style="text-align:left">必须在 <code>@T.function</code> <strong>外部</strong>定义类，在核函数<strong>内部</strong>实例化（例如将已分配的 <code>smem.ptr_to([0])</code> 传入构造流水线 <code>State</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>T.constexpr</code></td>
+<td style="text-align:left">特化期 / 解析期</td>
+<td style="text-align:left">标注由 <code>@T.jit.specialize(...)</code> 固定的编译期常量；<code>if T.constexpr(cond):</code> 静态选分支</td>
+<td style="text-align:left"><strong>仅保留被选中的那一条分支</strong>（另一分支不解析、不进入 IR）</td>
+<td style="text-align:left">适合 <code>is_causal</code> 等已知特化开关；与之相对，普通 <code>if</code> 会生成 IR 控制流并同时解析两条分支</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="深度推导与工程自测">深度推导与工程自测</h2>
+<details class="problem-details"><summary>深度推导 1：为什么索引派生量应优先用 <code>T.let</code> 而非可变标量？</summary><div class="details-body"><p><strong>问题：</strong> 假设在核函数中需要频繁使用 <code>row_base = (bx * 128 + tx) * 4</code> 来访问全局内存，以下两种写法生成的 PTX/CUDA 质量有何本质区别？</p>
+<ul>
+<li>写法 A（可变标量）：<code>row_base: T.int32 = (bx * 128 + tx) * 4</code></li>
+<li>写法 B（不可变绑定）：<code>row_base: T.let = (bx * 128 + tx) * 4</code></li>
+</ul>
+<p><strong>推导与分析：</strong></p>
+<ol>
+<li><strong>IR 语义差异：</strong>
+<ul>
+<li>写法 A 在解析期等价于 <code>row_base = T.alloc_local((1,), &quot;int32&quot;); row_base[0] = (bx * 128 + tx) * 4</code>。后续每次读取 <code>row_base</code> 在 TIRx 中都是一次 <code>BufferLoad(row_base, [0])</code>。</li>
+<li>写法 B 创建单个 <code>Bind(row_base, (bx * 128 + tx) * 4)</code> 节点，<code>row_base</code> 是不可变标量 <code>Var</code>。</li>
+</ul>
+</li>
+<li><strong><code>arith::Analyzer</code> 信息传播：</strong>
+<ul>
+<li>当编译器化简 <code>Bind</code> 时，会调用 <code>arith::Analyzer::Bind(row_base, (bx * 128 + tx) * 4)</code>。分析器立即推导出该变量的<strong>模集合（Modular Set）</strong>满足 $\text{row\_base} \equiv 0 \pmod 4$（16 字节对齐，若元素为 <code>float32</code>），并保留其精确值域边界。</li>
+<li>在下游的越界检查消除、自动向量化与对齐验证 Pass 中，编译器能证明 <code>&amp;A[row_base]</code> 是 16 字节对齐的，从而安全触发 <code>float4</code> 向量化访存或消去冗余边界判断。</li>
+<li>相反，写法 A 中的 <code>BufferLoad</code> 属于可变内存语义，分析器无法假设其值恒定，模集合退化为无约束状态（$\text{coeff}=1, \text{base}=0$），可能导致向量化失败或多余的边界判断残留。</li>
+</ul>
+</li>
+<li><strong>工程结论：</strong> 凡是定义后不再修改的派生常量、步长、基址偏移，一律使用 <code>T.let</code>（或未注解的不可变绑定）；仅在确实需要跨循环更新状态（如 <code>while</code> 计数器、<code>mbarrier</code> 的 <code>phase</code>、运行累加器）时使用可变标量。</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>深度推导 2：两类典型同步 Bug 诊断（<code>MBarrier.init()</code> 发散嵌套 &amp; 忘记 <code>phase ^= 1</code>）</summary><div class="details-body"><p><strong>场景 A：</strong> 工程师在 Warp Specialized 核函数中写下：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> wg_id == <span class="hljs-number">1</span>:
+    mbar.init()
+</code></pre>
+<p>核函数运行时报 <code>unspecified launch failure</code> 或随机挂起。原因是什么？如何修复？</p>
+<p><strong>场景 B：</strong> 在 $K$-loop 流水线中，生产者每轮向 SMEM 加载一个分块并触发 <code>mbar</code> 到达，消费者执行 <code>T.cuda.mbarrier_wait(mbar.data, phase)</code>，但漏写了 <code>phase ^= 1</code>。会在第几轮出错？表现为何种现象？</p>
+<p><strong>完整解析：</strong></p>
+<ul>
+<li><strong>场景 A 根因：</strong> 高层封装 <code>MBarrier.init()</code> 内部隐式插入了单线程守卫 <code>if (threadIdx.x &lt; 1)</code>（即仅 <code>threadIdx.x == 0</code> 执行初始化）。而 <code>wg_id == 1</code> 对应的线程范围是 <code>threadIdx.x in [128, 255]</code>，两者交集为<strong>空集</strong>！因此整个 CTA 没有任何线程执行屏障初始化，后续对该未初始化 SMEM 槽位发起 TMA/arrive/wait 将触发硬件异常。
+<ul>
+<li><strong>修复方案：</strong> 要么将 <code>mbar.init()</code> 移到 CTA 统一控制流路径中，要么在明确选定的单线程守卫下调用原始内联原语 <code>T.ptx.mbarrier.init.shared__cta.b64(mbar.data, arrive_count)</code>，并在之后发出 <code>T.ptx.fence.mbarrier_init.release.cluster()</code> 与同步。</li>
+</ul>
+</li>
+<li><strong>场景 B 根因：</strong>
+<ul>
+<li>第 0 轮（$k=0$）：初始 $p_{\text{hw}} = 0$，传入 <code>phase = 0</code>。消费者阻塞等待，直到第 0 轮生产者完成将 $p_{\text{hw}}$ 翻转为 $1$；此时 $p_{\text{hw}} \neq \text{phase}$（$1 \neq 0$），等待正常放行。</li>
+<li>第 1 轮（$k=1$）：由于漏掉 <code>phase ^= 1</code>，消费者仍传入 <code>phase = 0</code>，而此时硬件上的 $p_{\text{hw}}$ 依然是上一轮留下的 $1$！条件 $1 \neq 0$ <strong>立即成立</strong>，<code>mbarrier_wait</code> 不等待第 1 轮生产者完成就瞬间返回。消费者直接读取尚未写入（或正在写入）的 SMEM，造成典型的<strong>静默数据损坏（Silent Data Corruption）</strong>而非死锁。</li>
+</ul>
+</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>深度推导 3：动态共享内存字节偏移与 <code>mapa.u64</code> 跨 CTA 视图计算演练</summary><div class="details-body"><p><strong>题目：</strong> 一个核函数在 <code>shared.dyn</code> Arena 中依次放置：</p>
+<ol>
+<li><code>As</code>：形状 <code>(64, 64)</code>，dtype <code>&quot;float16&quot;</code>，对齐 128 B；</li>
+<li><code>Bs</code>：紧随 <code>As</code> 之后，形状 <code>(64, 64)</code>，dtype <code>&quot;float16&quot;</code>，对齐 128 B；</li>
+<li><code>mbar</code>：紧随 <code>Bs</code> 之后，形状 <code>(1,)</code>，dtype <code>&quot;uint64&quot;</code>，对齐 8 B。</li>
+</ol>
+<p>求：(a) 手动声明时 <code>Bs</code> 与 <code>mbar</code> 传给 <code>T.ptr_byte_offset</code> 的字节偏移量；(b) 主机端 <code>cuLaunchKernelEx</code> 最终传入的 <code>config.sharedMemBytes</code> 至少是多少字节；(c) 若 CTA 1 要向 CTA 0 的 <code>mbar</code> 发起远程操作，写出完整的 <code>mapa.u64</code> 重解释链路。</p>
+<p><strong>解答：</strong></p>
+<ul>
+<li><strong>(a) 字节偏移量计算：</strong>
+<ul>
+<li><code>As</code> 大小：$64 \times 64 \times 2\text{ B} = 8192\text{ B}$（已是 128 的整数倍）。因此 <code>Bs</code> 的字节偏移量为 <code>8192</code>。</li>
+<li><code>Bs</code> 大小：$64 \times 64 \times 2\text{ B} = 8192\text{ B}$。因此 <code>mbar</code> 的字节偏移量为 $8192 + 8192 = 16384\text{ B}$（满足 8 B 对齐）。</li>
+</ul>
+</li>
+<li><strong>(b) <code>config.sharedMemBytes</code>：</strong>
+<ul>
+<li><code>mbar</code> 占用 $1 \times 8\text{ B} = 8\text{ B}$，总字节数至少为 $16384 + 8 = 16392\text{ B}$（若使用 <code>SMEMPool</code>，<code>pool.commit()</code> 会自动按总大小分配单一 <code>shared.dyn</code> Arena，并通过 <code>&quot;tirx.use_dyn_shared_memory&quot;</code> 标记自动将该字节数作为最后一个参数传递给核函数启动器）。</li>
+</ul>
+</li>
+<li><strong>(c) 跨 CTA <code>mapa.u64</code> 重解释链路：</strong><pre><code class="hljs language-python"><span class="hljs-keyword">from</span> tvm_tirx.ir <span class="hljs-keyword">import</span> PtrType
+
+mapped = T.alloc_local((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>)
+T.ptx.mapa.u64(mapped[<span class="hljs-number">0</span>], mbar.ptr_to([<span class="hljs-number">0</span>]), T.uint32(<span class="hljs-number">0</span>))
+ptr = T.reinterpret(mapped[<span class="hljs-number">0</span>], ty=PtrType(<span class="hljs-string">&quot;uint64&quot;</span>, <span class="hljs-string">&quot;shared&quot;</span>))
+remote_mbar = T.decl_tensor(ptr, ty_args=[T.Tensor(
+    (<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint64&quot;</span>, scope=<span class="hljs-string">&quot;shared&quot;</span>, layout=<span class="hljs-string">&quot;default&quot;</span>)])
+</code></pre>
+注意 <code>ptr</code> 是不可变指针 <code>Bind</code>，不可重新赋值；若需映射另一个 CTA（例如 CTA 2），必须使用新名称并重新声明视图。</li>
+</ul>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../appendix-debugging/"><span class="pager-dir">← 上一章 (App B)</span><span class="pager-title">附录 B：异步 Kernel 排障</span></a>
+        <a class="pager-card next" href="../appendix-compiler-internals/"><span class="pager-dir">下一章 (App D) →</span><span class="pager-title">附录 D：TIRx 编译器内部</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#tirx-到-cuda-ptx-的三层映射总览">TIRx 到 CUDA / PTX 的三层映射总览</a></li><li class="toc-h2"><a href="#速查表-1数据类型类型系统与跨-cta-指针重解释">速查表 1：数据类型、类型系统与跨 CTA 指针重解释</a></li><li class="toc-h3"><a href="#dtype-cuda-类型完整映射">dtype → CUDA 类型完整映射</a></li><li class="toc-h3"><a href="#指针handle规则与跨-cta-集群重解释流水线">指针（handle）规则与跨 CTA 集群重解释流水线</a></li><li class="toc-h2"><a href="#速查表-2内存作用域寻址代数与缓冲区-api">速查表 2：内存作用域、寻址代数与缓冲区 API</a></li><li class="toc-h3"><a href="#五大内存作用域scope全景对比">五大内存作用域（Scope）全景对比</a></li><li class="toc-h3"><a href="#非-tmem-缓冲区的统一寻址公式与-layout-实例化">非 TMEM 缓冲区的统一寻址公式与 Layout 实例化</a></li><li class="toc-h3"><a href="#动态共享内存启动协议与-smempool-速查">动态共享内存启动协议与 SMEMPool 速查</a></li><li class="toc-h3"><a href="#talloclocal1-vs-可变标量-vs-tlet-三方对比">T.alloc_local((1,), ...) vs 可变标量 vs T.let 三方对比</a></li><li class="toc-h3"><a href="#blackwell-tensor-memorytmem生命周期状态机">Blackwell Tensor Memory（tmem）生命周期状态机</a></li><li class="toc-h3"><a href="#零拷贝缓冲区元操作-api-速查表">零拷贝缓冲区元操作 API 速查表</a></li><li class="toc-h2"><a href="#速查表-3控制流原语与一致发散执行安全矩阵">速查表 3：控制流原语与一致/发散执行安全矩阵</a></li><li class="toc-h3"><a href="#控制流原语-cuda-映射表">控制流原语 → CUDA 映射表</a></li><li class="toc-h3"><a href="#uniform-vs-divergent-控制流安全矩阵">Uniform vs. Divergent 控制流安全矩阵</a></li><li class="toc-h2"><a href="#速查表-4cuda-c-ptx-内联原语总表与硬件状态机">速查表 4：CUDA C++ / PTX 内联原语总表与硬件状态机</a></li><li class="toc-h3"><a href="#核心-tirx-cuda-c-ptx-映射总表">核心 TIRx → CUDA C++ / PTX 映射总表</a></li><li class="toc-h3"><a href="#四大同步机制的硬件不变量与防错要点">四大同步机制的硬件不变量与防错要点</a></li><li class="toc-h3"><a href="#warp-butterfly-all-reducetgpuwarpshufflexor位级展开">Warp Butterfly All-Reduce（T.gpu_warp_shuffle_xor）位级展开</a></li><li class="toc-h2"><a href="#速查表-5解析期parse-time元编程工具对比">速查表 5：解析期（Parse-Time）元编程工具对比</a></li><li class="toc-h2"><a href="#深度推导与工程自测">深度推导与工程自测</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

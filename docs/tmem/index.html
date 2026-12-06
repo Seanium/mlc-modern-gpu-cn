@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 7 章：TMEM（Tensor Memory）——Blackwell 专属累加器存储空间 · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="解除寄存器文件瓶颈：256 KB/SM TMEM 寻址、分配协议与 tcgen05.ld/st" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/tmem/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link active" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 7 · 完整译文版</div>
+        <h1 class="chapter-title">第 7 章：TMEM（Tensor Memory）——Blackwell 专属累加器存储空间</h1>
+        <p class="chapter-subtitle">解除寄存器文件瓶颈：256 KB/SM TMEM 寻址、分配协议与 tcgen05.ld/st</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/tmem/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>本章概览</strong></p>
+<ul>
+<li>TMEM（Tensor Memory，张量内存）是一个具有 Lane（行通道）和 Column（列）两个坐标维度的二维地址空间，沿 Column 维度进行动态分配。<code>tcgen05.alloc</code> 用于申请空间，<code>tcgen05.dealloc</code> 用于释放空间，而 <code>tcgen05.relinquish_alloc_permit</code> 用于放弃继续申请分配的权限。</li>
+<li><code>tcgen05.ld</code> 与 <code>tcgen05.st</code> 均为 Warp 级协同（warp-collective）指令。Warp 在其所属 Warpgroup 内的编号决定了它能够访问哪 32 个 TMEM Lane 位置，而 <code>.shape</code> 与 <code>.num</code> 则决定了单条指令搬运的数据量以及每个线程使用的寄存器数量。</li>
+<li>TMEM 的加载与存储操作均为异步执行。在使用加载指令产生的寄存器之前，必须先执行 <code>tcgen05.wait::ld</code>；在复用存储指令所触及的 TMEM 位置之前，必须先执行 <code>tcgen05.wait::st</code>。</li>
+</ul>
+</div>
+<p>前面几章已经从多个角度介绍过 TMEM。《数据布局及其表示法》一章解释了 <code>TLane</code> 与 <code>TCol</code> 坐标轴以及二维布局；《跨代 GPU 的 Tensor Core 操作数布局》一章追踪了累加器与缩放因子（scale factor）的数据通路；随后，《Blackwell Tensor Core》一章展示了 <code>tcgen05.mma</code> 如何将其计算结果映射到 TMEM 中。</p>
+<p>我们首先回顾一下 TMEM 的物理结构。PTX 将它的两个地址坐标称为 Lane 和 Column；在 TIRx 布局表示法中，对应的坐标轴分别是 <code>TLane</code> 和 <code>TCol</code>。需要注意的是，TMEM Lane 是一个地址坐标，而非线程的 lane ID。</p>
+<p>每个 CTA 沿 Lane 维度拥有 128 个位置，沿 Column 维度最多拥有 512 个位置。每个 <code>(Lane, Column)</code> 存储单元（cell）宽 32 位。分配 TMEM 意味着沿 Column 维度预留一段连续范围，而每一个被分配的列都自动包含全部 128 个 Lane 位置。</p>
+<figure class="book-figure"><img src="../assets/images/tmem_grid.png" alt="TMEM 是一个包含 128 个 Lane 位置与最多 512 个 Column 位置的二维地址空间" loading="lazy" /><figcaption>TMEM 是一个包含 128 个 Lane 位置与最多 512 个 Column 位置的二维地址空间</figcaption></figure>
+<p>本章重点关注剩余的两个实践问题：Kernel 如何分配与释放 TMEM，以及其中的 Warp 如何使用 <code>tcgen05.ld</code> 和 <code>tcgen05.st</code> 访问这块存储空间。</p>
+<h2 id="tmem-的分配生命周期">TMEM 的分配生命周期</h2>
+<p>TMEM 采用动态分配机制。<code>tcgen05.alloc</code> 沿 Column 维度预留空间，合法的列数 <code>n_cols</code> 取值为 32、64、128、256 或 512。每分配一列，都会同时预留该列下的全部 128 个 Lane 位置。</p>
+<p>后续的 TIRx Kernel 中会出现如下模式：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> tvm_tirx.backend.cuda.lang <span class="hljs-keyword">import</span> SMEMPool
+
+pool = SMEMPool()
+tmem_addr = pool.alloc((<span class="hljs-number">1</span>,), <span class="hljs-string">&quot;uint32&quot;</span>)
+pool.commit()
+
+<span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+    T.ptx.tcgen05.alloc.cta_group__1.sync.aligned.shared__cta.b32(
+        tmem_addr.ptr_to([<span class="hljs-number">0</span>]), <span class="hljs-number">256</span>
+    )
+</code></pre>
+<p><code>tmem_addr</code> 是 SMEM 中的一个 32 位槽位。当 <code>tcgen05.alloc</code> 执行成功时，它会将所分配 TMEM 区域的基地址写入该槽位。由于该指令可能需要等待空闲的 TMEM 列变为可用，因此它是一条阻塞式（blocking）指令。</p>
+<p>这里的 <code>warp_id == 0</code> 选中了整个 Warp 0。<code>tcgen05.alloc</code> 是一条 Warp 级协同指令：该 Warp 内的全部 32 个线程必须以相同的 <code>n_cols</code> 参数共同执行它。切勿额外添加 <code>lane_id == 0</code> 条件而将其变为单线程操作。在其他 Warp 读取 <code>tmem_addr</code> 之前，Kernel 还必须使用恰当的内存栅栏（fence）和 CTA 级同步，确保分配结果在整个 CTA 范围内可见。</p>
+<p>一旦拿到基地址，TIRx 就可以在这片已分配的区域上声明一个 TMEM 缓冲区：</p>
+<pre><code class="hljs language-python">tmem = T.cuda.decl_tmem(tmem_addr[<span class="hljs-number">0</span>], ty_args=[T.Tensor(
+    (<span class="hljs-number">128</span>, <span class="hljs-number">256</span>), <span class="hljs-string">&quot;float32&quot;</span>, scope=<span class="hljs-string">&quot;tmem&quot;</span>,
+    layout=TileLayout(S[(<span class="hljs-number">128</span>, <span class="hljs-number">256</span>) : (<span class="hljs-number">1</span>@TLane, <span class="hljs-number">1</span>@TCol)]),
+)])
+</code></pre>
+<p><code>T.cuda.decl_tmem</code> 将张量视图绑定到 <code>tcgen05.alloc</code> 返回的基地址上。其中的布局（layout）负责将逻辑坐标 <code>(m, n)</code> 映射到 TMEM 的 <code>TLane</code> 和 <code>TCol</code>。后续代码可以直接通过 <code>tmem[m, n]</code> 引用逻辑元素，而底层硬件坐标的换算则交由布局自动处理。</p>
+<h3 id="分配大小限制">分配大小限制</h3>
+<p>如果单个 CTA 按程序顺序执行多次分配，后续分配请求的列数不能超过先前任何一次分配的列数。例如：</p>
+<pre><code class="hljs language-text">256 columns -&gt; 128 columns   valid
+128 columns -&gt; 256 columns   invalid
+</code></pre>
+<p>因此，Kernel 在设计分配序列时必须提前确定其最大的 TMEM 容量需求，而不能在之后尝试扩大分配规模。</p>
+<p>当不再需要这块存储空间时，Kernel 需要执行以下两个操作：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> warp_id == <span class="hljs-number">0</span>:
+    T.ptx.tcgen05.relinquish_alloc_permit.cta_group__1.sync.aligned()
+    T.ptx.tcgen05.dealloc.cta_group__1.sync.aligned.b32(tmem_addr[<span class="hljs-number">0</span>], <span class="hljs-number">256</span>)
+</code></pre>
+<p><code>tcgen05.relinquish_alloc_permit</code> 首先声明该 CTA 不会再进行任何进一步的 TMEM 分配；该指令执行之后，此 CTA 便不能再次调用 <code>tcgen05.alloc</code>。随后，<code>tcgen05.dealloc</code> 释放先前分配的列。在 Kernel 退出之前，每一次 TMEM 分配都必须被显式释放。而在清理流程开始之前，Kernel 必须确保所有触及该 TMEM 区域的异步 MMA、加载、存储及其他操作均已全部完成。</p>
+<h3 id="使用-ctagroup2-进行分配">使用 <code>cta_group::2</code> 进行分配</h3>
+<p><code>cta_group::1</code> 仅涉及当前 CTA，因此由该 CTA 内的一个 Warp 执行分配与释放即可。而在使用 <code>cta_group::2</code> 时，配对 CTA（CTA pair）两侧必须各有一个 Warp 执行相同的 <code>tcgen05.alloc</code> 或 <code>tcgen05.dealloc</code>；先到达的一侧可能会等待其对端（peer）CTA。</p>
+<p>因此，对端 CTA 必须已经启动，并且最终会参与这些协同操作。此外，在同一个 Kernel 内，所有带有 <code>cta_group</code> 修饰符的 <code>tcgen05</code> 指令都必须使用相同的取值。Kernel 不能用 <code>cta_group::2</code> 分配 TMEM，然后再用 <code>cta_group::1</code> 形式的 <code>tcgen05.mma</code> 或 <code>tcgen05.commit</code> 去访问它。</p>
+<h2 id="每个-warp-可访问的-tmem-lane-范围">每个 Warp 可访问的 TMEM Lane 范围</h2>
+<p>虽然 TMEM 归属于整个 CTA，但 <code>tcgen05.ld</code> 和 <code>tcgen05.st</code> 并不允许每个 Warp 访问全部 128 个 Lane 位置。一个 Warpgroup 内的四个 Warp 各自只能访问一个固定的 32-Lane 窗口：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Warpgroup 内的 Warp ID</th>
+<th>可访问的 TMEM Lane 位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>0-31</td>
+</tr>
+<tr>
+<td>1</td>
+<td>32-63</td>
+</tr>
+<tr>
+<td>2</td>
+<td>64-95</td>
+</tr>
+<tr>
+<td>3</td>
+<td>96-127</td>
+</tr>
+</tbody>
+</table></div>
+<p>所有四个 Warp 都可以访问任意 TMEM 列，唯一的区别在于它们各自的 Lane 窗口。因此，读取一个横跨全部 128 个 Lane 位置的累加器，需要四次 Warp 级访问，分别覆盖对应的窗口。这正是前几章中常说的“Warpgroup 读取 TMEM”这一简略表述的具体含义。</p>
+<h2 id="tcgen05ld-与-tcgen05st-如何搬运数据"><code>tcgen05.ld</code> 与 <code>tcgen05.st</code> 如何搬运数据</h2>
+<p><code>tcgen05.ld</code> 将数据从 TMEM 加载到寄存器中，而 <code>tcgen05.st</code> 则按相反方向搬运数据。两者都是 Warp 级协同指令：Warp 内的每一个线程都执行相同的指令，并提供相同的 TMEM 地址操作数 <code>[taddr]</code>。硬件会根据每个线程的 lane ID 将数据分发到各自的寄存器中，或者将这些寄存器中的数据写回对应的 TMEM 单元。</p>
+<p>下图以一个类似 m8n8 风格的寄存器片段（fragment）为例，展示了两个方向的数据搬运。这只是 <code>tcgen05.ld/st</code> 所支持的众多局部映射之一；实际的数据搬运方式取决于 <code>.shape</code>、<code>.num</code> 以及可选的 <code>.pack::16b</code> 或 <code>.unpack::16b</code> 修饰符。</p>
+<figure class="book-figure"><img src="../assets/images/tcgen05_ldst.svg" alt="`tcgen05.ld` 将 TMEM 数据加载到寄存器片段中，`tcgen05.st` 则按相反方向写回" loading="lazy" /><figcaption><code>tcgen05.ld</code> 将 TMEM 数据加载到寄存器片段中，<code>tcgen05.st</code> 则按相反方向写回</figcaption></figure>
+<h3 id="形状与重复因子">形状与重复因子</h3>
+<p>单条加载或存储指令搬运的数据量由 <code>.shape</code> 和 <code>.num</code> 共同决定。<code>.shape</code> 指定参与本次访问的 TMEM Lane 数量以及从每个 Lane 获取的基础数据量，而 <code>.num</code> 则对该基础数据量进行重复。例如：</p>
+<pre><code class="hljs language-text">tcgen05.ld.sync.aligned.16x128b.x4.b32
+    {r0, r1, r2, r3, r4, r5, r6, r7}, [taddr]
+</code></pre>
+<p>下图从左到右展开了这条指令的搬运过程。左侧的每一条水平行代表一个 TMEM Lane。每行中的四个蓝色数据组对应 <code>.x4</code> 所指定的四次重复。每个数据组包含四个单元格，代表 <code>.16x128b</code> 中的 128 位；其中每一个小单元格就是一个 32 位的 TMEM 单元。</p>
+<figure class="book-figure"><img src="../assets/images/tcgen05_ldst_lane_register_volume_en.svg" alt="每个 TMEM Lane 包含四个 128 位数据组，每个线程接收八个 32 位寄存器" loading="lazy" /><figcaption>每个 TMEM Lane 包含四个 128 位数据组，每个线程接收八个 32 位寄存器</figcaption></figure>
+<p>因此，左侧共包含：</p>
+<pre><code class="hljs language-text">16 lanes × 4 groups/lane × 4 cells/group
+    = 256 32-bit TMEM cells
+</code></pre>
+<p>右侧的 32 个方框代表该 Warp 中的 32 个线程。每个方框内部的 <code>r0-r7</code> 是该线程各自拥有的八个 32 位寄存器。<code>tcgen05.ld</code> 将这 256 个单元分发到这些寄存器中，使得每个线程获得：</p>
+<pre><code class="hljs language-text">256 cells / 32 threads = 8 32-bit registers/thread
+</code></pre>
+<p><code>tcgen05.st</code> 以相同的数据量执行反方向搬运。需要注意的是，该图仅用于统计数据总量；具体哪一个 TMEM 单元对应哪一个线程中的哪一个寄存器槽位，仍由指令的片段映射规则决定。</p>
+<p>如果将 <code>.x4</code> 改为 <code>.x1</code>，每个 Lane 中就只剩下一个 128 位数据组。此时该指令搬运 <code>16 × 1 × 4 = 64</code> 个单元，使 32 个线程各自获得两个 32 位寄存器。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>指令形式</th>
+<th style="text-align:right">每个 Lane 的数据量</th>
+<th style="text-align:right">每个线程的寄存器数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.16x128b.x1</code></td>
+<td style="text-align:right">128 bits</td>
+<td style="text-align:right">2</td>
+</tr>
+<tr>
+<td><code>.16x128b.x2</code></td>
+<td style="text-align:right">256 bits</td>
+<td style="text-align:right">4</td>
+</tr>
+<tr>
+<td><code>.16x128b.x4</code></td>
+<td style="text-align:right">512 bits</td>
+<td style="text-align:right">8</td>
+</tr>
+<tr>
+<td><code>.16x128b.x8</code></td>
+<td style="text-align:right">1024 bits</td>
+<td style="text-align:right">16</td>
+</tr>
+</tbody>
+</table></div>
+<p>这里的数据搬运形状（<code>.shape</code>）不同于 MMA 的 $M \times N \times K$ 指令形状。MMA 形状给出的是矩阵乘法的逻辑维度；而此处的 <code>.shape</code> 描述的是 TMEM 与寄存器之间的硬件数据搬运形态。至于这些寄存器如何映射回逻辑矩阵元素，则由《跨代 GPU 的 Tensor Core 操作数布局》一章中介绍的寄存器片段规则加以说明。</p>
+<h3 id="16-位数据的打包与解包">16 位数据的打包与解包</h3>
+<p>每个 TMEM 单元以及 <code>tcgen05.ld/st</code> 的每个寄存器操作数都是 32 位的，但 Kernel 有时可能需要处理 16 位的数据片段。在 <code>tcgen05.ld</code> 上，<code>.pack::16b</code> 会将相邻 TMEM 列中的两个 16 位数据片段组合成一个 32 位寄存器；而在 <code>tcgen05.st</code> 上，<code>.unpack::16b</code> 会将一个 32 位寄存器拆分为两个 16 位数据片段，并写入相邻的 TMEM 列。</p>
+<p>打包与解包仅改变数据在 TMEM 与寄存器之间传输时的组织方式，而不会改变 TMEM 的分配单位：TMEM 依然沿 Column 维度进行分配，且每个被分配的列依然包含全部 128 个 Lane 位置。</p>
+<h3 id="等待异步加载与存储完成">等待异步加载与存储完成</h3>
+<p><code>tcgen05.ld</code> 和 <code>tcgen05.st</code> 都是异步执行的。在加载指令之后，必须先执行 <code>tcgen05.wait::ld</code>，才能使用目标寄存器中的数据。在存储指令之后，必须先执行 <code>tcgen05.wait::st</code>，才能假定写入操作已经完成。这两条等待指令分别覆盖当前线程此前发射的所有 <code>tcgen05.ld</code> 或 <code>tcgen05.st</code> 操作。</p>
+<p>如果数据将由其他线程或 Warp 消费，仅仅等待异步操作完成本身并不足够。Kernel 还需要配合线程同步以及恰当的 <code>tcgen05.fence</code>，以在线程之间建立明确的内存顺序（ordering）。</p>
+<p>至于从 SMEM 到 TMEM 的拷贝指令 <code>tcgen05.cp</code>，它采用了一套不同的形状集合与完成机制。它在块缩放（block-scaled）MMA 中负责搬运缩放因子的作用已在《跨代 GPU 的 Tensor Core 操作数布局》和《Blackwell Tensor Core》两章中讨论过，此处不再赘述。</p>
+<p>在阅读一个使用 TMEM 的 Kernel 时，可以按顺序检查四件事：它分配和释放了多少列、当前 Warp 允许访问哪一段 Lane 窗口、每条 <code>ld/st</code> 指令的 <code>.shape</code> 和 <code>.num</code> 会产生多少个寄存器，以及对应的异步操作是否已经等待完成。将这四项检查串联起来，就能完整贯通 TMEM 的资源生命周期、数据布局与同步协议。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../tensor-cores/"><span class="pager-dir">← 上一章 (Ch 6)</span><span class="pager-title">Tensor Cores 与 UMMA</span></a>
+        <a class="pager-card next" href="../async-barriers/"><span class="pager-dir">下一章 (Ch 8) →</span><span class="pager-title">mbarrier 异步屏障同步</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#tmem-的分配生命周期">TMEM 的分配生命周期</a></li><li class="toc-h3"><a href="#分配大小限制">分配大小限制</a></li><li class="toc-h3"><a href="#使用-ctagroup2-进行分配">使用 cta_group::2 进行分配</a></li><li class="toc-h2"><a href="#每个-warp-可访问的-tmem-lane-范围">每个 Warp 可访问的 TMEM Lane 范围</a></li><li class="toc-h2"><a href="#tcgen05ld-与-tcgen05st-如何搬运数据">tcgen05.ld 与 tcgen05.st 如何搬运数据</a></li><li class="toc-h3"><a href="#形状与重复因子">形状与重复因子</a></li><li class="toc-h3"><a href="#16-位数据的打包与解包">16 位数据的打包与解包</a></li><li class="toc-h3"><a href="#等待异步加载与存储完成">等待异步加载与存储完成</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

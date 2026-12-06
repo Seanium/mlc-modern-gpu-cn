@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 9 章：CLC（Cluster Launch Control）——Blackwell 硬件动态调度 · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="持久 Kernel 与硬件工作窃取：消除尾波（Tail Wave）负载不均" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/clc/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link active" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 9 · 完整译文版</div>
+        <h1 class="chapter-title">第 9 章：CLC（Cluster Launch Control）——Blackwell 硬件动态调度</h1>
+        <p class="chapter-subtitle">持久 Kernel 与硬件工作窃取：消除尾波（Tail Wave）负载不均</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/clc/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>本章概览</strong></p>
+<ul>
+<li>持久核函数（Persistent Kernel）让常驻的 CTA 或 CTA 集群（CTA Cluster）连续计算多个输出分块（Output Tile），从而降低核函数启动与重复初始化的开销。</li>
+<li>集群启动控制（Cluster Launch Control，CLC）允许正在运行的 CTA 或集群取消一个尚未启动的发射任务，并接管其网格坐标（Grid Coordinate）。</li>
+<li>CLC 请求以异步方式完成，并通过共享内存（Shared Memory）与 <code>mbarrier</code> 返回结果。提前完成当前任务的工作单元可以主动认领待处理工作，而不必陷入空闲等待。</li>
+</ul>
+</div>
+<p>前面几章聚焦于单个分块（Tile）内部的计算过程：矩阵 $A$ 和 $B$ 如何搬运至共享内存（SMEM）、Tensor Core 如何执行 MMA 指令，以及异步操作如何借助 <code>mbarrier</code> 完成数据交接。一旦输出矩阵被划分为众多输出分块，核函数便面临另一个核心问题：这些分块应当以何种顺序分配给各个 CTA 或 CTA 集群？</p>
+<p>假设输出矩阵包含 100 个分块。最直接的启动方式是发射 100 个 CTA：CTA 0 计算分块 0，CTA 1 计算分块 1，依此类推。GPU 通常无法在同一时刻并行运行全部 100 个 CTA，因此它会先启动其中一部分，待正在运行的 CTA 完成并释放硬件资源后，再陆续发射后续 CTA，直至所有分块全部处理完毕。</p>
+<p>传统的持久核函数（Persistent Kernel）采取了另一种思路：它启动一个固定规模的长生命周期 CTA 或集群池，让每个工作单元（Worker）在一个循环中依次计算多个分块。这种做法能够减少 CTA 启动及重复初始化带来的开销，但也引入了一个调度问题：当一个工作单元完成当前分块后，它的下一个分块从何而来？</p>
+<p>Blackwell 架构引入的集群启动控制（Cluster Launch Control，CLC）回答了这一问题。CLC 核函数依然会发射一个覆盖完整输出空间的网格（Grid），但正在运行的工作单元可以取消一个尚未启动的 CTA 或集群发射，并继承其网格坐标。发射网格为每一个任务保留了对应的坐标，而常驻的工作单元则依据自身实际空闲的时机动态认领工作。</p>
+<h2 id="静态持久调度器的局限性">静态持久调度器的局限性</h2>
+<p>在本章中，<strong>工作单元（worker）</strong>指代已经处于运行状态、并且可以反复认领任务的 CTA 或集群。</p>
+<p>最简单的调度器会在执行前预先确定每个工作单元负责的分块。以 12 个分块、4 个工作单元为例，一种典型的网格跨步（Grid-Stride）分配方式如下：</p>
+<pre><code class="hljs language-text">worker 0: tile 0, 4, 8
+worker 1: tile 1, 5, 9
+worker 2: tile 2, 6, 10
+worker 3: tile 3, 7, 11
+</code></pre>
+<p>当全部 4 个工作单元都能同时运行、且各个分块的计算开销大致相当时，这种静态分配效果良好。但在实际运行环境中，核函数在启动时往往无法预知究竟有多少个 SM 可用——另一个核函数可能已经占用了 GPU 的部分资源。如果 worker 3 被延迟启动，worker 0、1 和 2 甚至可能在 worker 3 尚未开始计算分块 <code>3, 7, 11</code> 之前就已完成各自负责的三个分块。此时，分配给该核函数的大多数工作单元均已退出，只剩下单个工作单元独自串行执行一段漫长的启动尾波（Launch Tail）。</p>
+<p>此外，不同分块的计算代价也可能并不均等。边界处理（Boundary Handling）、掩码（Mask）、稀疏计算，或是融合在 GEMM 周围的额外算子，都可能导致某些分块的执行速度慢于其他分块。静态调度器在执行开始前就锁定了分配方案，无法根据实际完成时间动态重新分配工作负载。</p>
+<p>CLC 以截然不同的方式组织这 12 个分块。它的发射网格包含 12 个 CTA，其 <code>blockIdx.x</code> 的取值范围为 0 到 11，其中 CTA <code>i</code> 对应分块 <code>i</code>。假设硬件资源最初仅允许 3 个 CTA 并发运行，调度器便先启动 CTA 0、1 和 2，而 CTA 3 至 11 则留在发射队列（Launch Queue）中处于挂起（Pending）状态。</p>
+<p>假设 CTA 0 率先完成了分块 0。它不会直接退出，而是向硬件请求一个尚未开始启动的工作任务。若硬件调度器选中了 CTA 3，便会取消 CTA 3 的启动，并将 CTA 3 本应使用的 <code>blockIdx</code> 坐标返回给 CTA 0。CTA 0 解码该坐标、计算分块 3，完成后再继续请求下一个任务。</p>
+<p>由于被取消的 CTA 从未实际启动，因此不存在任何寄存器状态或执行状态需要迁移。硬件只向 CTA 0 移交了坐标 3，而核函数本身就是用该坐标作为分块 3 的任务标识符。这种将挂起的发射坐标重新指派给运行中工作单元的机制，即称为 <strong>CLC 工作窃取（CLC Work Stealing）</strong>。</p>
+<p>由此，每个网格坐标都保证被精确处理一次（Exactly Once）：对应的 CTA 要么正常启动执行，要么在启动前被取消并将其坐标转交给已有的工作单元。只要发射队列中仍存在可取消的坐标，空闲下来的工作单元就可以持续投入计算，而不必等待某个预定的 CTA 启动。</p>
+<p>上述示例以单个 CTA 为调度单位。当核函数使用线程块集群（Thread Block Cluster）时，CLC 每次会取消一个挂起的集群发射，并将其坐标移交给正在运行的集群。线程块集群最早由 Hopper 架构引入，是由一组协同调度的 CTA 组成的执行单元，能够在集群作用域内进行同步，并访问集群内的分布式共享内存（Distributed Shared Memory）。Blackwell 的 CLC 负责动态调度 CTA 或集群的网格坐标，它与集群执行模型本身是相互独立的机制。</p>
+<h2 id="单次-clc-请求">单次 CLC 请求</h2>
+<p>假设工作单元已经持有其当前分块。为了请求下一个任务，需由单个线程提交如下指令：</p>
+<pre><code class="hljs language-text">clusterlaunchcontrol.try_cancel.async
+</code></pre>
+<p><code>try_cancel</code> 向网格调度器发出请求，尝试取消一个尚未开始执行的 CTA 或集群。硬件会将响应编码为一条 16 字节的记录并写入共享内存。通常核函数只选举一个线程来提交该请求；如果多个线程同时发射该指令，它们会产生多次独立的取消请求，因而必须各自提供独立的响应存储位置，并在屏障（Barrier）的到达计数（Arrival Count）与传输字节计数（tx-count）中为每一次请求完整记账。</p>
+<p>该请求是异步执行的。工作单元在发射指令后可以继续计算当前分块，但不能立即读取共享内存中的响应数据。CLC 借助 <code>mbarrier</code> 来通告全部 16 字节何时写入完成。与 TMA 加载类似，发射线程会贡献一次到达（Arrival），并在 <code>tx-count</code> 中登记 16 字节的预期传输量。工作单元必须等到对应的屏障阶段（Barrier Phase）完成后，才能安全地查询响应结果。</p>
+<p>工作单元首先检查本次取消操作是否成功：</p>
+<pre><code class="hljs language-text">clusterlaunchcontrol.query_cancel.is_canceled
+</code></pre>
+<p>该查询返回一个谓词（Predicate）。结果为 <code>true</code> 表示调度器成功取消了一个挂起的发射任务。随后，工作单元便可执行：</p>
+<pre><code class="hljs language-text">clusterlaunchcontrol.query_cancel.get_first_ctaid
+</code></pre>
+<p>以获取被取消 CTA 的 <code>(x, y, z)</code> 坐标，或者在集群模式下获取被取消集群中首个 CTA 的 <code>(x, y, z)</code> 坐标。核函数再将该坐标转换为对应的输出分块。</p>
+<p>若结果为 <code>false</code>，则说明此次请求未能获得可接管的坐标。最常见的原因是发射队列中已无待处理任务，但也有可能是调度器正准备调度一个更高优先级的核函数。一旦工作单元观测到取消失败，就必须立即退出工作请求循环；PTX 规范明确将失败后继续发起取消请求定义为未定义行为（Undefined Behavior）。</p>
+<p>CLC 并不使用哨兵值（Sentinel Number）来表示“无任务”。只有当 <code>is_canceled</code> 返回 <code>true</code> 时，<code>get_first_ctaid</code> 返回的坐标才是有效的；在请求失败后查询坐标同样属于未定义行为。</p>
+<p>如果调度单位是包含多个 CTA 的集群，那么单次请求就会接管整个集群。<code>get_first_ctaid</code> 返回的是该集群内首个 CTA 的坐标，集群中的每个 CTA 只需将该基准坐标与其本地块索引（Local Block Index）相加，即可还原出各自在网格中的全局坐标。</p>
+<h2 id="将请求与当前分块计算重叠">将请求与当前分块计算重叠</h2>
+<p>每个工作单元都从自身 <code>blockIdx</code> 所标识的分块起步。此后，循环中的每一次迭代均遵循以下五个步骤：</p>
+<ol>
+<li>尽早提交 <code>try_cancel</code>，预请求下一个可能执行的任务。</li>
+<li>在请求处于飞行状态（In Flight）期间，计算当前分块。</li>
+<li>当前分块计算完成后，等待该 CLC 请求对应的 <code>mbarrier</code>。</li>
+<li>查询取消操作是否成功。</li>
+<li>若成功，则使用返回的坐标进入下一轮计算；若失败，则退出循环。</li>
+</ol>
+<p>下面的伪代码省略了屏障初始化、阶段（Phase）翻转更新，以及响应缓冲区所需的异步代理栅栏（Async-Proxy Fence），仅展示任务获取与分块计算之间的执行顺序：</p>
+<pre><code class="hljs language-text">tile = decode(blockIdx)
+
+while true:
+    async_try_cancel(result, barrier)
+    compute(tile)
+    wait(barrier)
+
+    if not is_canceled(result):
+        break
+
+    tile = decode(get_first_ctaid(result))
+</code></pre>
+<p>为什么要先请求下一个任务，再计算当前分块？因为网格调度器处理取消请求需要一定时间。如果工作单元等到当前分块全部算完后才发起请求，这段调度延迟就会直接暴露在两个分块之间，导致工作单元白白空闲。</p>
+<p>预先发射请求能够让调度过程与当前分块的计算相互重叠。等到当前分块完成时，下一个任务的坐标往往已经就绪并驻留在共享内存中。TMA 通过将访存延迟隐藏在计算背后提升效率，CLC 则采用了完全相同的异步流水线思想来隐藏调度延迟。</p>
+<p>CLC 通过异步代理（Async Proxy）将响应写入共享内存，而普通线程则通过通用代理（Generic Proxy）对其进行查询。等待 <code>mbarrier</code> 完成仅确认异步响应的写入已经落盘。在实际代码中，还必须在提交新请求之前以及读取响应之后执行 PTX 规范要求的代理栅栏（Proxy Fence）。这些栅栏在异步代理与通用代理之间建立对响应缓冲区的访存偏序，防止后续的异步写入与尚未读取完毕的数据发生竞争（Race）。同时，核函数还必须妥善管理屏障阶段，并落实必要的 CTA 级或集群级线程同步。</p>
+<h2 id="何时使用-clc">何时使用 CLC</h2>
+<p>静态调度器与 CLC 可以共用完全一致的分块计算主体，二者的区别仅在于下一个坐标的获取方式：</p>
+<pre><code class="hljs language-text">Static scheduling: derive the next coordinate from the worker ID and iteration
+CLC scheduling:    receive a pending CTA or cluster coordinate from hardware
+</code></pre>
+<p>静态调度几乎没有任何任务获取开销。当可用 SM 数量稳定、且各分块的计算代价相近时，静态公式通常已经足够高效。</p>
+<p>当可用硬件资源或分块计算代价难以预测时，CLC 的优势便凸显出来。如果其他核函数占用了部分 SM，或者不同分块的执行时间存在明显差异，提前完工的工作单元就能主动认领挂起的网格坐标，从而缩短启动尾波阶段仅有少数工作单元处于活跃状态的时间窗口。</p>
+<p>在 TIRx 中，CLC 可以被封装为一个动态分块调度器（Dynamic Tile Scheduler）。GEMM 的主循环（Mainloop）与尾声处理（Epilogue）只需接收当前分块坐标，完全无需关心该坐标源自静态计算公式还是硬件 CLC 响应。核心计算逻辑保持原封不动，仅替换提供下一坐标的调度器即可完成切换。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../async-barriers/"><span class="pager-dir">← 上一章 (Ch 8)</span><span class="pager-title">mbarrier 异步屏障同步</span></a>
+        <a class="pager-card next" href="../intro-tirx/"><span class="pager-dir">下一章 (Ch 10) →</span><span class="pager-title">TIRx 编程模型入门</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#静态持久调度器的局限性">静态持久调度器的局限性</a></li><li class="toc-h2"><a href="#单次-clc-请求">单次 CLC 请求</a></li><li class="toc-h2"><a href="#将请求与当前分块计算重叠">将请求与当前分块计算重叠</a></li><li class="toc-h2"><a href="#何时使用-clc">何时使用 CLC</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Modern GPU Programming for MLSys（中文双版本） · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="MLC 2026 前沿教材：面向 NVIDIA Blackwell、TIRx、2-CTA SOTA GEMM 与 FlashAttention-4" />
+  <link rel="stylesheet" href="./assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="./index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./guide/" class="">交互精学版</a>
+        <a href="./index.html" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link active" href="./index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="./background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="./performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="./data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="./layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="./tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link" href="./tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="./tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="./async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="./clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="./intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="./tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="./gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="./gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="./gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="./flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="./appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="./appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="./appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="./appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 0 · 完整译文版</div>
+        <h1 class="chapter-title">Modern GPU Programming for MLSys（中文双版本）</h1>
+        <p class="chapter-subtitle">MLC 2026 前沿教材：面向 NVIDIA Blackwell、TIRx、2-CTA SOTA GEMM 与 FlashAttention-4</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="./guide/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>机器学习系统驱动着当今众多人工智能工作负载。随着模型规模不断扩大、部署场景日趋复杂，端到端性能越来越依赖于少数几个关键的 GPU Kernel。注意力机制（Attention）、大语言模型（LLM）的预填充（Prefill）与解码（Decode）、低精度块缩放通用矩阵乘法（Low-precision Block-scaled GEMM）、融合混合专家层（Fused MoE Layers）以及其他大型融合算子，直接决定着训练与推理服务的运行速度。</p>
+<p>要让这些 Kernel 跑得足够快，仅仅掌握一份“优化技巧清单”是远远不够的。新一代 GPU 架构引入了更为丰富的存储空间、全新的数据搬运机制以及日益专用化的执行单元。要高效地驾驭这些硬件特性，既需要清晰理解硬件究竟如何执行程序，也需要具备将一个基础 Kernel 逐步演进为高性能实现的实战认知。本书旨在同时培养这两方面的能力。</p>
+<p>全书沿着“硬件机制 → 编程模型 → 完整 Kernel 实现”的脉络展开：首先介绍 GPU 的硬件组织结构与执行模型，随后阐述贯穿全书的编程模型，最后循序渐进地构建出达到业界前沿水准（SOTA）的高性能 Kernel。本书以 NVIDIA Blackwell 为主要目标架构，并以通用矩阵乘法（General Matrix-Matrix Multiplication，GEMM）和 FlashAttention 作为贯穿全书的核心案例。在此过程中，本书系统提炼出 GPU 优化背后的三大核心思想：<strong>数据布局（Data Layout）</strong>、<strong>异步数据搬运（Asynchronous Data Movement）</strong>与<strong>异步协同（Asynchronous Coordination）</strong>。</p>
+<p>本书内容源自卡内基梅隆大学（Carnegie Mellon University）的 <a href="https://mlsyscourse.org/">机器学习系统（Machine Learning Systems）</a> 系列课程。书中所有代码示例均采用 <strong>TIRx</strong> Python DSL 编写，使读者能够在真实可运行的 Kernel 中研读、执行并验证各项优化思想。TIRx 将硬件层面的设计决策保持为显式表达，使开发者在编写可运行代码的同时，能够直接对控制流、内存访问模式与同步机制进行精确推理。</p>
+<p>本书为开源项目，欢迎通过 <a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys">GitHub 仓库</a> 提交贡献、勘误与示例。</p>
+<h2 id="本书的组织结构">本书的组织结构</h2>
+<ul>
+<li><strong>第一部分：理解 GPU（Part I, Understanding the GPU）。</strong> 本部分介绍 GPU 的整体硬件组织、编写高性能 Kernel 的通用优化方法，以及数据布局、异步内存操作与异步协同等核心概念，为全书后续章节建立坚实的硬件直觉。</li>
+<li><strong>第二部分：TIRx 概览（Part II, TIRx Overview）。</strong> 本部分介绍 TIRx 编程模型的核心组成要素，作为贯穿全书代码示例的基础。</li>
+<li><strong>第三部分：GEMM：从分块到 SOTA（Part III, GEMM: Tiled to SOTA）。</strong> 一份完整的分块矩阵乘法优化实战指南，依次通过 TMA 流水线化、持久化调度（Persistent Scheduling）、Warp 专业化（Warp Specialization）与 2-CTA Cluster 协同，将基础分块 GEMM 逐步打磨至 SOTA 性能。</li>
+<li><strong>第四部分：FlashAttention-4（Part IV, Flash Attention 4）。</strong> 基于第三部分的技术构建完整的注意力机制 Kernel，涵盖由 Softmax 衔接的双 MMA（Two-MMA）计算流水、在线 Softmax（Online-Softmax）重缩放、因果掩码（Causal Masking）以及分组查询注意力（GQA）。</li>
+<li><strong>附录（Appendices）。</strong> 提供 TIRx 语言参考手册、可复现的 GPU 基准测试与性能剖析工作流、编译器内部架构实现，以及异步 Kernel 调试排障指南。</li>
+</ul>
+<h2 id="全书章节导航">全书章节导航</h2>
+<h3 id="第一部分理解现代-gpupart-i">第一部分：理解现代 GPU（Part I）</h3>
+<ol>
+<li><a href="./background/">第 1 章：GPU 硬件组织与层级执行模型</a></li>
+<li><a href="./performance/">第 2 章：GPU 性能优化原则、算术强度与 Roofline 模型</a></li>
+<li><a href="./data-layout/">第 3 章：数据布局代数（Data Layout）与共享内存 Swizzling</a></li>
+<li><a href="./layout-generations/">第 4 章：跨代 GPU 布局演进（Ampere → Hopper → Blackwell）</a></li>
+<li><a href="./tma/">第 5 章：TMA（Tensor Memory Accelerator）异步多维张量搬运</a></li>
+<li><a href="./tensor-cores/">第 6 章：Tensor Cores——从 MMA/WGMMA 到 Blackwell tcgen05 UMMA</a></li>
+<li><a href="./tmem/">第 7 章：TMEM（Tensor Memory）——Blackwell 专属累加器存储空间</a></li>
+<li><a href="./async-barriers/">第 8 章：异步屏障（mbarrier）与生产者-消费者流水线同步</a></li>
+<li><a href="./clc/">第 9 章：CLC（Cluster Launch Control）——Blackwell 硬件动态调度</a></li>
+</ol>
+<h3 id="第二部分tirx-编程模型概览part-ii">第二部分：TIRx 编程模型概览（Part II）</h3>
+<ol start="10">
+<li><a href="./intro-tirx/">第 10 章：TIRx Python DSL 编程模型与显式硬件原语</a></li>
+<li><a href="./tirx-layout-api/">第 11 章：TIRx Layout API 与编译期布局变换代数</a></li>
+</ol>
+<h3 id="第三部分gemm从分块到-sotapart-iii">第三部分：GEMM：从分块到 SOTA（Part III）</h3>
+<ol start="12">
+<li><a href="./gemm-basics/">第 12 章：GEMM 实战 I——从基础分块到 Blackwell UMMA 累加</a></li>
+<li><a href="./gemm-async/">第 13 章：GEMM 实战 II——TMA 异步加载与多阶段环形流水线</a></li>
+<li><a href="./gemm-advanced/">第 14 章：GEMM 实战 III——持久调度、Warp 专业化与 2-CTA Cluster</a></li>
+</ol>
+<h3 id="第四部分flashattention-4part-iv">第四部分：FlashAttention-4（Part IV）</h3>
+<ol start="15">
+<li><a href="./flash-attention/">第 15 章：FlashAttention-4——Blackwell 双 MMA 与在线 Softmax</a></li>
+</ol>
+<h3 id="附录与参考手册appendices">附录与参考手册（Appendices）</h3>
+<ul>
+<li><a href="./appendix-benchmarking/">附录 A：可复现 GPU Kernel 基准测试与 Nsight 剖析工作流</a></li>
+<li><a href="./appendix-debugging/">附录 B：Warp 专业化异步 Kernel 调试与死锁排障指南</a></li>
+<li><a href="./appendix-tirx-reference/">附录 C：TIRx CUDA 语言参考手册</a></li>
+<li><a href="./appendix-compiler-internals/">附录 D：TIRx 编译器架构与 Lowering 管线内部实现</a></li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <div></div>
+        <a class="pager-card next" href="./background/"><span class="pager-dir">下一章 (Ch 1) →</span><span class="pager-title">GPU 硬件组织与执行模型</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#本书的组织结构">本书的组织结构</a></li><li class="toc-h2"><a href="#全书章节导航">全书章节导航</a></li><li class="toc-h3"><a href="#第一部分理解现代-gpupart-i">第一部分：理解现代 GPU（Part I）</a></li><li class="toc-h3"><a href="#第二部分tirx-编程模型概览part-ii">第二部分：TIRx 编程模型概览（Part II）</a></li><li class="toc-h3"><a href="#第三部分gemm从分块到-sotapart-iii">第三部分：GEMM：从分块到 SOTA（Part III）</a></li><li class="toc-h3"><a href="#第四部分flashattention-4part-iv">第四部分：FlashAttention-4（Part IV）</a></li><li class="toc-h3"><a href="#附录与参考手册appendices">附录与参考手册（Appendices）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="./assets/app.js"></script>
+  
+</body>
+</html>

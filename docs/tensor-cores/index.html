@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第 6 章：Tensor Cores——从 MMA/WGMMA 到 Blackwell tcgen05 UMMA · 完整译文版 · Modern GPU Programming</title>
+  <meta name="description" content="单线程异步 MMA 发射、指令形状、低精度 FP8/FP4 与 2-CTA 协同计算" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Modern GPU (MLC 2026)<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/tensor-cores/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://mlc.ai/modern-gpu-programming-for-mlsys/" target="_blank" rel="noopener">原版教材 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mlc-modern-gpu-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">全书导览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Part 0</span><span>全书总览与架构路线</span></a>
+<div class="sidebar-group-title">Part I · 理解现代 GPU</div>
+<a class="nav-link" href="../background/"><span class="nav-part">Ch 1</span><span>GPU 硬件组织与执行模型</span></a>
+<a class="nav-link" href="../performance/"><span class="nav-part">Ch 2</span><span>性能优化与 Roofline 原则</span></a>
+<a class="nav-link" href="../data-layout/"><span class="nav-part">Ch 3</span><span>数据布局与 Swizzling</span></a>
+<a class="nav-link" href="../layout-generations/"><span class="nav-part">Ch 4</span><span>跨代硬件布局演进</span></a>
+<a class="nav-link" href="../tma/"><span class="nav-part">Ch 5</span><span>TMA 异步张量搬运</span></a>
+<a class="nav-link active" href="../tensor-cores/"><span class="nav-part">Ch 6</span><span>Tensor Cores 与 UMMA</span></a>
+<a class="nav-link" href="../tmem/"><span class="nav-part">Ch 7</span><span>Blackwell TMEM 片上存储</span></a>
+<a class="nav-link" href="../async-barriers/"><span class="nav-part">Ch 8</span><span>mbarrier 异步屏障同步</span></a>
+<a class="nav-link" href="../clc/"><span class="nav-part">Ch 9</span><span>CLC 动态持久调度</span></a>
+<div class="sidebar-group-title">Part II · TIRx 编程模型</div>
+<a class="nav-link" href="../intro-tirx/"><span class="nav-part">Ch 10</span><span>TIRx 编程模型入门</span></a>
+<a class="nav-link" href="../tirx-layout-api/"><span class="nav-part">Ch 11</span><span>TIRx Layout API 详解</span></a>
+<div class="sidebar-group-title">Part III · GEMM 与 FlashAttention-4</div>
+<a class="nav-link" href="../gemm-basics/"><span class="nav-part">Ch 12</span><span>GEMM I：分块与 Tensor Core</span></a>
+<a class="nav-link" href="../gemm-async/"><span class="nav-part">Ch 13</span><span>GEMM II：TMA 多级异步流水</span></a>
+<a class="nav-link" href="../gemm-advanced/"><span class="nav-part">Ch 14</span><span>GEMM III：Warp 专业化与 2-CTA</span></a>
+<a class="nav-link" href="../flash-attention/"><span class="nav-part">Ch 15</span><span>FlashAttention-4 完整实现</span></a>
+<div class="sidebar-group-title">附录与参考手册</div>
+<a class="nav-link" href="../appendix-benchmarking/"><span class="nav-part">App A</span><span>附录 A：基准测试与剖析</span></a>
+<a class="nav-link" href="../appendix-debugging/"><span class="nav-part">App B</span><span>附录 B：异步 Kernel 排障</span></a>
+<a class="nav-link" href="../appendix-tirx-reference/"><span class="nav-part">App C</span><span>附录 C：TIRx 语言参考</span></a>
+<a class="nav-link" href="../appendix-compiler-internals/"><span class="nav-part">App D</span><span>附录 D：TIRx 编译器内部</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Ch 6 · 完整译文版</div>
+        <h1 class="chapter-title">第 6 章：Tensor Cores——从 MMA/WGMMA 到 Blackwell tcgen05 UMMA</h1>
+        <p class="chapter-subtitle">单线程异步 MMA 发射、指令形状、低精度 FP8/FP4 与 2-CTA 协同计算</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://github.com/mlc-ai/modern-gpu-programming-for-mlsys" target="_blank" rel="noopener">MLC.AI · Modern GPU Programming for MLSys ↗</a></span>
+          <span>·</span>
+          <a href="../guide/tensor-cores/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="callout"><p><strong>本章概览</strong></p>
+<ul>
+<li><code>tcgen05.mma</code> 通常从 SMEM 读取 A 和 B，并在 TMEM 中更新 C/D 累加器；随后在 Epilogue 阶段通过 <code>tcgen05.ld</code> 将结果搬回寄存器。</li>
+<li><code>cta_group::1</code> 使用当前 CTA，而 <code>cta_group::2</code> 使用一对 CTA（CTA pair）。这两种模式采用不同的 TMEM 累加器映射。</li>
+<li>块缩放（Block-scaled）MMA 还需要位于 TMEM 中的 SFA 与 SFB。在本章讨论的加载路径中，这些缩放因子先进入 SMEM，再通过 <code>tcgen05.cp</code> 移入 TMEM，并依据 CTA pair 对 A 和 B 的划分方式进行切分（sharded）或复制（replicated）。</li>
+</ul>
+</div>
+<p>在第 4 章《跨代 GPU 布局演进》中，我们追踪了矩阵乘累加（MMA）在 Ampere、Hopper 与 Blackwell 三代架构上的数据路径。本章将聚焦于 Blackwell 的 <code>tcgen05.mma</code>：单条 MMA 指令如何发射、其累加器如何映射到 TMEM，以及 <code>cta_group</code> 如何决定该操作作用于当前 CTA 还是一个 CTA pair。</p>
+<p>上一章介绍的 TMA 通常负责将 A 和 B 的分块（tile）异步搬运至 SMEM。本章的讨论从这些分块抵达 SMEM 之后开始。由此出发，我们将剖析 <code>tcgen05.mma</code> 如何执行矩阵乘累加、如何将结果写入 TMEM，以及为何块缩放 MMA 需要额外的一条缩放因子通路。</p>
+<div style="overflow-x:auto;">
+<iframe src="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/tcgen05_intro.html?v=block-units-20260715" title="tcgen05 与 Tensor Memory 交互演示" loading="lazy" style="width:100%; min-width:1100px; height:640px; border:1px solid var(--border, #d0d0d0); border-radius:6px;"></iframe>
+</div>
+<p><em>保持默认的 <code>M=128</code> 与 <code>N=16</code>，沿 K 维单步推进，观察部分积如何在 TMEM 中累加。你也可以对 A 或 B 进行转置，或修改 N，以对比不同配置下的输入分块、输出分块与指令参数。（若浏览器限制内嵌视图，可直接访问<a href="https://mlc.ai/modern-gpu-programming-for-mlsys/demo/tcgen05_intro.html?v=block-units-20260715">原版交互演示 ↗</a>。）</em></p>
+<p>先从默认视图开始。每个单元格代表一个 <code>16 × 16</code> 的元素块。因此，尽管输出分块 C 的形状为 <code>128 × 16</code>，它在图中显示为一个 8 行 1 列的单元格网格。每次点击 <strong>K iteration</strong>，Tensor Core 都会读取一个 <code>128 × 16</code> 的 A 切片（显示为 <code>8 × 1</code> 个块）和一个 <code>16 × 16</code> 的 B 切片（显示为单个块）。它们的乘积贡献一个 <code>128 × 16</code> 的部分结果。</p>
+<p>第一次迭代使用 <code>accum=0</code>。它不会读取 TMEM 中已有的累加器，而是将当前乘积直接写入 C 分块：</p>
+<pre><code class="hljs language-text">C[0:128, 0:16] =
+    A[0:128, k:k+16] × B[k:k+16, 0:16]
+</code></pre>
+<p>后续迭代使用 <code>accum=1</code>，将每一个新的部分结果累加到 TMEM 中已有的数值上：</p>
+<pre><code class="hljs language-text">C[0:128, 0:16] +=
+    A[0:128, k:k+16] × B[k:k+16, 0:16]
+</code></pre>
+<p>每一次 K 迭代都更新同一块 <code>128 × 16</code> 的 TMEM 区域。只有当最后一次迭代完成后，该区域中才存放着最终的 C 分块。</p>
+<p>交互图底部还展示了该 MMA 所使用的描述符与 PTX 指令。下一节将逐一解释其各个字段。</p>
+<p>接下来，我们将依次剖析该指令如何发射、<code>cta_group</code> 控制了什么，以及累加器如何映射到 TMEM。</p>
+<h2 id="tcgen05mma-的执行方式"><code>tcgen05.mma</code> 的执行方式</h2>
+<p><code>tcgen05.mma</code> 是 Blackwell 的 Tensor Core 矩阵乘累加指令。它作用于整个矩阵分块，而不是为每个线程分配独立的标量乘累加操作。</p>
+<p>与 Ampere 的 <code>mma.sync</code> 和 Hopper 的 <code>wgmma.mma_async</code> 不同，<code>tcgen05.mma</code> 具备<strong>单线程语义（single-thread semantics）</strong>。只需由一个被选举出的线程（elected thread）发射该指令，硬件即会启动完整的分块级 MMA。其余线程无需各自提交同一条指令的副本。</p>
+<p>当 A 和 B 均驻留在 SMEM 中且未启用块缩放时，<code>tcgen05.mma</code> 的常见形式如下：</p>
+<pre><code class="hljs language-text">tcgen05.mma.cta_group.kind
+    [d-tmem], a-desc, b-desc, idesc,
+    {disable-output-lane}, enable-input-d {, scale-input-d};
+</code></pre>
+<p>其操作数与修饰符的作用如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cta_group</code></td>
+<td>选择当前 CTA 或一个 CTA pair 作为该 MMA 使用的硬件资源</td>
+</tr>
+<tr>
+<td><code>kind</code></td>
+<td>选择 A 和 B 的数据类型族</td>
+</tr>
+<tr>
+<td><code>d-tmem</code></td>
+<td>给出 C/D 累加器在 TMEM 中的起始地址</td>
+</tr>
+<tr>
+<td><code>a-desc</code>, <code>b-desc</code></td>
+<td>描述 A 和 B 在 SMEM 中的地址与布局</td>
+</tr>
+<tr>
+<td><code>idesc</code></td>
+<td>指定 M、N、K、A/B 与 C/D 的具体数据类型、操作数主序（major modes）及其他指令参数</td>
+</tr>
+<tr>
+<td><code>disable-output-lane</code></td>
+<td>选择不更新的 TMEM lane；默认示例启用了全部 lane</td>
+</tr>
+<tr>
+<td><code>enable-input-d</code></td>
+<td>对应交互图中的 <code>accum</code>：为 false 时计算 <code>D=A × B</code>，为 true 时计算 <code>D=A × B+D</code></td>
+</tr>
+<tr>
+<td><code>scale-input-d</code></td>
+<td>可选地在累加前对已有 D 进行缩放；本章示例未使用此项</td>
+</tr>
+</tbody>
+</table></div>
+<p>交互图中的默认配置使用了 <code>cta_group::1.kind::f16</code>。本书后续的 Kernel 也常在 <code>.kind::f16</code> 下通过 <code>idesc</code> 选择 <code>f32</code> 累加器。这里的 <code>.kind::f16</code> 标识了 A 和 B 所属的 16 位浮点类型族，而 <code>idesc</code> 则单独决定 A 和 B 具体是 <code>f16</code> 还是 <code>bf16</code>，以及 C/D 是 <code>f16</code> 还是 <code>f32</code>。</p>
+<p><code>cta_group</code> 并不会改变单线程发射语义；它仅决定该操作使用当前 CTA 还是一个 CTA pair。对应的 CTA 职责分工与 TMEM 映射，以及块缩放形式所需的 SFA、SFB 地址，将在本章后文介绍。</p>
+<p>对于此处讨论的 A、B 来自 SMEM 的路径，有两种布局至关重要：</p>
+<ul>
+<li><strong>SMEM 布局</strong>：决定 Tensor Core 如何解释并读取 A 和 B。</li>
+<li><strong>TMEM 布局</strong>：决定 C/D 累加器如何映射到 TMEM 的 lane 与 column。</li>
+</ul>
+<p>这两种布局分属不同的存储空间。它们的具体映射取决于当前 <code>tcgen05.mma</code> 的指令形状、数据类型以及操作数主序。我们将沿用第 3 章《数据布局代数与共享内存 Swizzling》中引入的命名轴（named axes）与 Swizzle 概念来描述它们。</p>
+<p>发射 <code>tcgen05.mma</code> 只是启动了一个异步操作，并不意味着结果已经抵达 TMEM。同一个线程可以发射一条或多条 MMA 指令，随后执行：</p>
+<pre><code class="hljs language-text">tcgen05.commit
+</code></pre>
+<p>以令某个 <code>mbarrier</code> 追踪该线程此前发射的异步 <code>tcgen05</code> 操作。当硬件完成这些操作时，会通过该屏障发出完成信号。</p>
+<p>在 MMA 处于在途（in flight）执行期间，其他 Warp 可以搬运数据或准备后续分块。在消费者通过 <code>tcgen05.ld</code> 读取累加器之前，它必须等待对应的 <code>mbarrier</code> 并执行：</p>
+<pre><code class="hljs language-text">tcgen05.fence::after_thread_sync
+</code></pre>
+<p>以保证完成通知的顺序排在后续 TMEM 访问之前。否则，Epilogue 可能会在累加器仍在更新时读取 TMEM。第 8 章《异步屏障（mbarrier）与生产者-消费者流水线同步》将详细展开这一同步协议。</p>
+<h2 id="tmem-中的累加器">TMEM 中的累加器</h2>
+<p>在 Ampere 和 Hopper 的 PTX 编程模型中，累加器驻留在寄存器中。MMA 结果以寄存器片段（register fragments）的形式分布在参与计算的线程间，Epilogue 可以直接读取并处理这些寄存器。随着累加器分块尺寸增大，这些长生命周期的片段会消耗越来越多寄存器。</p>
+<p>Blackwell 将长生命周期累加器移入了 TMEM。TMEM 是一个二维、CTA 作用域（CTA-scoped）的片上存储空间。在 <code>sm_100a</code> 架构上，每个 CTA 拥有 128 个 Lane 行和 512 个 Col 列，每个 <code>(Lane, Col)</code> 坐标处存放一个 32-bit 单元。<code>tcgen05.mma</code> 在 TMEM 中反复更新累加器，而 Epilogue 最终通过 <code>tcgen05.ld</code> 将其加载到寄存器中，以执行类型转换、逐元素操作和写回存储。</p>
+<p><code>tcgen05.ld</code> 本身也是异步的。在使用其目标寄存器之前，Warp 必须执行 <code>tcgen05.wait::ld</code> 以确认此前的 TMEM 加载操作已经完成。</p>
+<p>因此，累加器不再在整个主循环期间占用寄存器。相应地，Kernel 必须管理 TMEM 的分配与布局：MMA 必须将每个结果写入正确的 TMEM 坐标，而 Epilogue 必须以匹配的布局将其读回。下一章（第 7 章《TMEM》）将详细讲解 TMEM 的分配、寻址与数据搬运。</p>
+<h2 id="ctagroup-如何设定操作作用域"><code>cta_group</code> 如何设定操作作用域</h2>
+<p>使用 <code>cta_group::1</code> 时，MMA 仅更新当前 CTA 的 TMEM。我们首先讨论常见的稠密 A（dense-A）路径，即 A 的每个元素均显式存储，且 A 和 B 均通过描述符由 SMEM 提供。部分 <code>tcgen05.mma</code> 变体则可以改为从 TMEM 读取 A。</p>
+<p>使用 <code>cta_group::2</code> 时，MMA 会同时访问一个 CTA pair 中两个 CTA 的 TMEM。一个 CTA pair 由同一个 Cluster 中 <code>%cluster_ctarank</code> 仅在最低有效位（LSB）上不同的两个 CTA 组成。其中一个 rank 为偶数，另一个为奇数；下文分别称其为<strong>偶数 CTA（even CTA）</strong>与<strong>奇数 CTA（odd CTA）</strong>。</p>
+<p>整个 CTA pair 中只需一个线程发射 <code>tcgen05.mma</code>。该线程可以属于 pair 中的任意一个 CTA，但对端 CTA（peer CTA）必须保持活跃。本书后续的 Kernel 通常在偶数 CTA 中选举一个线程来发射 MMA，并使用 <code>tcgen05.commit</code> 将先前发射操作的完成状态绑定到某个 <code>mbarrier</code> 上。</p>
+<p>累加器布局取决于四个选择：<code>cta_group</code>、<code>M</code> 的大小、A 是稠密还是结构化稀疏（structured sparse），以及指令是普通的 <code>tcgen05.mma</code> 还是权重驻留形式 <code>tcgen05.mma.ws</code>。选定的布局将每个逻辑坐标 <code>(m, n)</code> 映射到 <code>TLane</code> 与 <code>TCol</code>。</p>
+<p>指令描述符（<code>idesc</code>）指定了 N。对于此处讨论的 <code>f16</code>/<code>bf16</code> 路径，<code>cta_group::1</code> 支持以 8 为步长、从 8 到 256 的 N；而 <code>cta_group::2</code> 支持以 16 为步长、从 16 到 256 的 N。下面四幅图中的符号 N 均代表这些合法取值中的任意一个。图中紫色表示 SMEM 操作数，橙色表示 TMEM 累加器，绿色表示 Tensor Core 的 MMA 路径。</p>
+<h3 id="ctagroup1m-128"><code>cta_group::1</code>，<code>M = 128</code></h3>
+<p>这是最直接的情形。单个 CTA 计算一个 128 行的输出分块，而其 TMEM 恰好拥有 128 个 Lane 行。因此，累加器第 <code>m</code> 行直接映射到 TMEM 的第 <code>m</code> 个 Lane，而 N 沿 TMEM 的列方向延伸。</p>
+<p>结果占用 128 个 Lane 行和 N 个 Col 列。该 CTA 从自身的 SMEM 读取 A 和 B，并将完整的累加器分块保存在自身的 TMEM 中。</p>
+<figure class="book-figure"><img src="../assets/images/mma_cg1_m128.svg" alt="`cta_group::1`，`M=128`：逻辑行 m 直接映射到 TMEM 的 Lane m" loading="lazy" /><figcaption><code>cta_group::1</code>，<code>M=128</code>：逻辑行 m 直接映射到 TMEM 的 Lane m</figcaption></figure>
+<h3 id="ctagroup1m-64非-ws"><code>cta_group::1</code>，<code>M = 64</code>（非 <code>.ws</code>）</h3>
+<p>沿用上文记号，图中将 MMA 的输出累加器记为 <code>C</code>。其逻辑形状为 <code>M x N</code>；本节取 <code>M = 64</code>，因此 <code>C</code> 的形状为 <code>64 x N</code>。TMEM 依然有 128 个 Lane 行。本节讨论的是普通的 <code>tcgen05.mma</code>，而非权重驻留的 <code>.ws</code> 形式，其 TMEM 映射采用 <strong>Layout F</strong>。</p>
+<p>Layout F 将 128 条 TMEM lane 划分为四个 32-lane 区域，分别对应硬件数据通路中的 <code>warp-rank % 4 = 0, 1, 2, 3</code>。同时，它将 64 个 M 行划分为四组、每组 16 行，并在每个 32-lane 区域内放置一组。由于每组仅包含 16 行，当前分块只使用了每个 32-lane 区域的一半。</p>
+<p>设 <code>a</code> 为 TMEM 的 lane 对齐偏移（lane alignment），取值为 0 或 16。逻辑行 <code>m</code> 的映射公式为：</p>
+<pre><code class="hljs language-text">group        = m // 16
+row_in_group = m % 16
+TLane        = group * 32 + a + row_in_group
+</code></pre>
+<p>当 lane 对齐偏移为 0 时，映射关系为：</p>
+<pre><code class="hljs language-text">rows  0-15  -&gt; lanes   0-15
+rows 16-31  -&gt; lanes  32-47
+rows 32-47  -&gt; lanes  64-79
+rows 48-63  -&gt; lanes 96-111
+</code></pre>
+<p>Lanes <code>16-31</code>、<code>48-63</code>、<code>80-95</code> 与 <code>112-127</code> 不属于当前分块。</p>
+<p>如果 Kernel 需要保留第二个独立的 <code>M=64</code> 累加器分块，可以将该分块的 lane 对齐偏移设为 16。它的四个行组便会恰好映射到上面空出的 Lane 位置：</p>
+<pre><code class="hljs language-text">rows  0-15  -&gt; lanes  16-31
+rows 16-31  -&gt; lanes  48-63
+rows 32-47  -&gt; lanes  80-95
+rows 48-63  -&gt; lanes 112-127
+</code></pre>
+<p>在图中，橙色条带表示 lane 对齐偏移为 0 的当前分块，而斜线阴影条带表示 lane 对齐偏移为 16 时可用的位置。由于两者的 Lane 位置互不重叠，这两个分块可以共享相同的 TMEM 列。N 仍然沿 TMEM 列方向延伸。</p>
+<figure class="book-figure"><img src="../assets/images/mma_cg1_m64.svg" alt="`cta_group::1`，`M=64`（非 `.ws`）：四个 16 行组采用步长为 32 的 Lane 映射；lane 对齐偏移 0 或 16 选择互补位置" loading="lazy" /><figcaption><code>cta_group::1</code>，<code>M=64</code>（非 <code>.ws</code>）：四个 16 行组采用步长为 32 的 Lane 映射；lane 对齐偏移 0 或 16 选择互补位置</figcaption></figure>
+<h3 id="ctagroup2m-256"><code>cta_group::2</code>，<code>M = 256</code></h3>
+<p>当 <code>M = 256</code> 时，单个 CTA 的 128 个 Lane 行无法容纳完整的 M 维，因此累加器会分布在 CTA pair 的两份 TMEM 分配之中。</p>
+<p>偶数 CTA 存储逻辑行 <code>0-127</code>，奇数 CTA 存储逻辑行 <code>128-255</code>。每个 CTA 使用自身 TMEM 中的 lanes <code>0-127</code>，而 N 沿各自对应的全部 TMEM 列方向延伸。</p>
+<p>在物理上，这是归属于不同 CTA 的两块独立的 128 行 TMEM 区域；在逻辑上，它们共同组成一个 <code>256 × N</code> 的累加器分块。A 和 B 如何在两个 CTA 的 SMEM 之间分布取决于具体 Kernel 的实现，并不属于此处的累加器布局定义。</p>
+<figure class="book-figure"><img src="../assets/images/mma_cg2_m256.svg" alt="`cta_group::2`，`M=256`：M 维在 CTA pair 间连续切分，每个 CTA 各存 128 行" loading="lazy" /><figcaption><code>cta_group::2</code>，<code>M=256</code>：M 维在 CTA pair 间连续切分，每个 CTA 各存 128 行</figcaption></figure>
+<h3 id="ctagroup2m-128稠密-a"><code>cta_group::2</code>，<code>M = 128</code>（稠密 A）</h3>
+<p>对于稠密 A 的 <code>cta_group::2, M=128</code>，PTX 对累加器采用 <strong>Layout B</strong>。它首先在 pair 间切分 M 维：偶数 CTA 存储 C 的 <code>0-63</code> 行，奇数 CTA 存储 <code>64-127</code> 行。</p>
+<p>在每个 CTA 内部，其所持有的 64 个 M 行被分为两组、每组 32 行，而 N 被分为低半部与高半部。这两个行组与两个 N 半部形成一个 2×2 映射，落入该 CTA 的四个 32-lane 区域：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>N 范围</th>
+<th>CTA 内局部 M 行</th>
+<th>TMEM lanes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0 ... N/2-1</code></td>
+<td><code>0-31</code></td>
+<td><code>0-31</code></td>
+</tr>
+<tr>
+<td><code>0 ... N/2-1</code></td>
+<td><code>32-63</code></td>
+<td><code>32-63</code></td>
+</tr>
+<tr>
+<td><code>N/2 ... N-1</code></td>
+<td><code>0-31</code></td>
+<td><code>64-95</code></td>
+</tr>
+<tr>
+<td><code>N/2 ... N-1</code></td>
+<td><code>32-63</code></td>
+<td><code>96-127</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>令 <code>m_local = m % 64</code>，逻辑元素 <code>C[m, n]</code> 所在的 CTA 与 TLane 为：</p>
+<pre><code class="hljs language-text">CTA   = even,  if m &lt; 64
+        odd,   if m &gt;= 64
+
+TLane = m_local,       if n &lt; N/2
+        64 + m_local,  if n &gt;= N/2
+</code></pre>
+<p>例如，当 <code>N=16</code> 时，<code>C[10, 3]</code> 位于偶数 CTA 的 TLane 10；<code>C[10, 11]</code> 同样位于偶数 CTA，但由于它属于 N 的高半部，因此映射到 TLane 74。</p>
+<p>上述为稠密 A 对应的 Layout B。若采用结构化稀疏 A，<code>cta_group::2, M=128</code> 会改用 <strong>Layout C</strong>，因而上述映射不再适用。</p>
+<figure class="book-figure"><img src="../assets/images/mma_cg2_m128.svg" alt="`cta_group::2`，`M=128`（稠密 A）：每个 CTA 存储 64 个 M 行，N 的两个半部分别映射到 Lane 轴的低半部与高半部" loading="lazy" /><figcaption><code>cta_group::2</code>，<code>M=128</code>（稠密 A）：每个 CTA 存储 64 个 M 行，N 的两个半部分别映射到 Lane 轴的低半部与高半部</figcaption></figure>
+<p>这四种布局明确规定了 <code>tcgen05.mma</code> 将每个累加器元素写入哪一个 CTA 以及哪一个 TMEM 坐标。后续的 <code>tcgen05.ld</code> 必须采用兼容的 TMEM 地址与加载形状，才能重建出原始的逻辑 C 分块。</p>
+<h2 id="块缩放-mma">块缩放 MMA</h2>
+<p>前文已经介绍过两种具体的块缩放格式：MXFP8 与 NVFP4。第 3 章《数据布局代数与共享内存 Swizzling》解释了块缩放机制，并推导了 SFA 与 SFB 在 TMEM 中的打包与跨 Warp 复制布局；第 4 章《跨代 GPU 布局演进》进一步追踪了 <code>tcgen05.cp</code> 数据通路，并说明了 <code>scale_vec</code> 如何选择字节。这里不再重复这些细节，而是聚焦于缩放因子在一个 CTA pair 中的存放位置。</p>
+<p>我们需要把握两组对应关系：<code>SFA(M, SFK)</code> 为 A 的每一行提供缩放因子，而 <code>SFB(N, SFK)</code> 为 B 的每一列提供缩放因子。块缩放 <code>tcgen05.mma</code> 从 TMEM 读取这些缩放因子，同时继续从 SMEM 读取 A 和 B：</p>
+<pre><code class="hljs language-text">A, B:     global memory -&gt; SMEM -&gt; tcgen05.mma
+SFA, SFB: global memory -&gt; SMEM -&gt; tcgen05.cp -&gt; TMEM -&gt; tcgen05.mma
+</code></pre>
+<h3 id="在两个-cta-之间放置缩放因子">在两个 CTA 之间放置缩放因子</h3>
+<p>对于输出坐标 <code>(m, n)</code>，A 使用 <code>SFA[m, sfk]</code>，B 使用 <code>SFB[n, sfk]</code>。因此，缩放因子在 CTA pair 中的放置方式紧随 M 和 N 的划分。</p>
+<p>考虑图中所示的 <code>M=256</code> MMA。偶数 CTA 计算 C 的 <code>0-127</code> 行，奇数 CTA 计算 <code>128-255</code> 行。每一侧只需要其所负责 A 行对应的 SFA 条目：</p>
+<pre><code class="hljs language-text">even CTA: SFA[0:128,   :]
+odd CTA:  SFA[128:256, :]
+</code></pre>
+<p>图中采用了一种常见的实现：每个 CTA 仅将 B 的一半 N 列搬入本地 SMEM，而协同 MMA 会消费完整的 B 分块。因此，覆盖完整 N 维的 SFB 条目必须在两个 CTA 中均可访问：</p>
+<pre><code class="hljs language-text">SFB[0:N, :]
+</code></pre>
+<p>一种常见做法是先将 SFB 组播（multicast）到 CTA pair 的两份 SMEM 分配中，再通过一条 <code>tcgen05.cp.cta_group::2</code> 操作，将数据从每个 CTA 的本地 SMEM 复制到各自的本地 TMEM 中。</p>
+<p>在每个 CTA 内部还存在第二级复制。对于 SFA 与 SFB，<code>tcgen05.cp.32x128b.warpx4</code> 都会将打包好的 32-lane 基础布局复制到全部四个 32-lane TMEM 分区：<code>TLane 0-31</code>、<code>32-63</code>、<code>64-95</code> 与 <code>96-127</code>。</p>
+<p>因此，图中展示了沿 M 维切分的 SFA，以及在每个 CTA 中完整保存一份副本的 SFB。而在每个 CTA 内部，这两种缩放因子布局又进一步复制到全部四个 32-lane 分区中。</p>
+<figure class="book-figure"><img src="../assets/images/mma_block_scaled.svg" alt="块缩放 MMA 的数据放置：A 与 B 打包存放在 SMEM 中；SFA、SFB 与 C 驻留在 TMEM 中；SFA 沿 M 维切分，而 SFB 组播到整个 CTA pair" loading="lazy" /><figcaption>块缩放 MMA 的数据放置：A 与 B 打包存放在 SMEM 中；SFA、SFB 与 C 驻留在 TMEM 中；SFA 沿 M 维切分，而 SFB 组播到整个 CTA pair</figcaption></figure>
+<h2 id="在-tcgen05-指令之间交接数据">在 <code>tcgen05</code> 指令之间交接数据</h2>
+<p>尽管仅由单个线程发射 <code>tcgen05.mma</code>，该指令执行的却是分块级的协同计算。<code>cta_group</code> 决定了它使用当前 CTA 还是一个 CTA pair 的 SMEM 与 TMEM 资源；对应的 TMEM 布局进而决定了接收每个累加器元素的 CTA 与 <code>TLane</code>/<code>TCol</code> 坐标。在本文所讨论的块缩放路径中，SFA 和 SFB 先通过 <code>tcgen05.cp</code> 移入 TMEM，并依照 A 与 B 在 CTA pair 间的划分方式进行切分或复制。</p>
+<p>串联 <code>tcgen05.cp</code>、<code>tcgen05.mma</code> 与 <code>tcgen05.ld</code> 等异步指令必须同时满足三个条件：操作必须面向正确的 CTA 或 CTA pair；生产者的输出布局必须与消费者期望的布局相匹配；消费者在访问数据前必须使用对应的完成通知与内存定序机制。只要其中任一条件不满足，硬件就可能按错误的 TMEM 坐标解释数据，或读到仍在更新中的未就绪结果。</p>
+<p>因此，掌握 <code>tcgen05</code> 的关键在于始终追问三个问题：这条指令使用了哪些 CTA 的资源？它将数据映射到了哪里？以及下一阶段在何时才能安全地消费其结果？</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../tma/"><span class="pager-dir">← 上一章 (Ch 5)</span><span class="pager-title">TMA 异步张量搬运</span></a>
+        <a class="pager-card next" href="../tmem/"><span class="pager-dir">下一章 (Ch 7) →</span><span class="pager-title">Blackwell TMEM 片上存储</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#tcgen05mma-的执行方式">tcgen05.mma 的执行方式</a></li><li class="toc-h2"><a href="#tmem-中的累加器">TMEM 中的累加器</a></li><li class="toc-h2"><a href="#ctagroup-如何设定操作作用域">cta_group 如何设定操作作用域</a></li><li class="toc-h3"><a href="#ctagroup1m-128">cta_group::1，M = 128</a></li><li class="toc-h3"><a href="#ctagroup1m-64非-ws">cta_group::1，M = 64（非 .ws）</a></li><li class="toc-h3"><a href="#ctagroup2m-256">cta_group::2，M = 256</a></li><li class="toc-h3"><a href="#ctagroup2m-128稠密-a">cta_group::2，M = 128（稠密 A）</a></li><li class="toc-h2"><a href="#块缩放-mma">块缩放 MMA</a></li><li class="toc-h3"><a href="#在两个-cta-之间放置缩放因子">在两个 CTA 之间放置缩放因子</a></li><li class="toc-h2"><a href="#在-tcgen05-指令之间交接数据">在 tcgen05 指令之间交接数据</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>
