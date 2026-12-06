@@ -1277,7 +1277,10 @@ html, body {
   .brand span {
     display: none;
   }
-  .header-right > a.icon-btn:not([aria-label="GitHub 仓库"]) {
+  .header-right > a.icon-btn:not([aria-label="GitHub 仓库"]):not(.hub-nav-btn) {
+    display: none;
+  }
+  .hub-nav-btn .hub-nav-label {
     display: none;
   }
   .site-header {

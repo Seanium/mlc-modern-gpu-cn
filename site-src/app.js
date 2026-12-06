@@ -42,6 +42,22 @@ async function sbCopyText(text) {
 })();
 
 document.addEventListener('DOMContentLoaded', () => {
+  // Inject AI Infra Learning Hub link button into top header
+  const headerRight = document.querySelector('.site-header .header-right');
+  if (headerRight && !headerRight.querySelector('.hub-nav-btn')) {
+    const hubLink = document.createElement('a');
+    hubLink.className = 'icon-btn hub-nav-btn';
+    hubLink.href = 'https://seanium.github.io/ai-infra-learning-hub/';
+    hubLink.target = '_blank';
+    hubLink.rel = 'noopener';
+    hubLink.setAttribute('aria-label', '课程总导航');
+    hubLink.setAttribute('title', 'AI Infra 全部 17 站课程学习导航');
+    hubLink.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg><span class="hub-nav-label">导航</span>';
+    const ghLink = headerRight.querySelector('a[aria-label="GitHub 仓库"]');
+    const themeToggleEl = document.getElementById('themeToggle');
+    headerRight.insertBefore(hubLink, ghLink || themeToggleEl || null);
+  }
+
   // Theme toggle
   const themeBtn = document.getElementById('themeToggle');
   function syncThemeLabel() {
